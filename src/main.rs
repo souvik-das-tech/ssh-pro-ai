@@ -1,5 +1,5 @@
-//! Entry point: `sshpro.exe` (desktop window) or `sshpro.exe --serve` (backend only, prints the URL
-//! to open in a browser; for development).
+//! Entry point: `sshpro.exe` (desktop window), `sshpro.exe --serve` (backend only, prints the URL
+//! to open in a browser; for development), or `sshpro.exe --mcp` (stdio MCP server for AI clients).
 //!
 //! The window is a native WebView2 view (wry + tao) showing the web UI in web/,
 //! served by the Rust backend on 127.0.0.1 with a per-launch token.
@@ -13,6 +13,7 @@ mod crypto;
 mod db;
 mod importer;
 mod localexec;
+mod mcp;
 mod paths;
 mod router;
 mod safety;
@@ -40,7 +41,7 @@ enum UserEvent {
     Theme(bool),
 }
 
-fn setup_logging() -> tracing_appender::non_blocking::WorkerGuard {
+fn setup_logging(stderr_logs: bool) -> tracing_appender::non_blocking::WorkerGuard {
     use tracing_subscriber::prelude::*;
     let file = tracing_appender::rolling::Builder::new()
         .rotation(tracing_appender::rolling::Rotation::DAILY)
@@ -52,28 +53,30 @@ fn setup_logging() -> tracing_appender::non_blocking::WorkerGuard {
     let (writer, guard) = tracing_appender::non_blocking(file);
     let filter = tracing_subscriber::EnvFilter::try_from_env("SSHPRO_LOG")
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,russh=warn,russh_sftp=warn,hyper=warn"));
-    tracing_subscriber::registry()
-        .with(filter)
-        .with(tracing_subscriber::fmt::layer().with_writer(writer).with_ansi(false))
-        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
-        .init();
+    let file_layer = tracing_subscriber::fmt::layer().with_writer(writer).with_ansi(false);
+    let stderr_layer = stderr_logs.then(|| tracing_subscriber::fmt::layer().with_writer(std::io::stderr));
+    tracing_subscriber::registry().with(filter).with(file_layer).with(stderr_layer).init();
     guard
 }
 
 struct Args {
     serve: bool,
+    mcp: bool,
     port: u16,
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut args = Args { serve: false, port: 0 };
+    let mut args = Args { serve: false, mcp: false, port: 0 };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--serve" => args.serve = true,
+            "--mcp" => args.mcp = true,
             "--port" => args.port = it.next().and_then(|p| p.parse().ok()).ok_or("--port needs a number")?,
             "-h" | "--help" => {
-                return Err("usage: sshpro [--serve] [--port N]\n  --serve  backend only; print the URL".into())
+                return Err(
+                    "usage: sshpro [--serve] [--port N] [--mcp]\n  --serve  backend only; print the URL\n  --mcp    run as a stdio MCP server for AI clients".into(),
+                )
             }
             other => return Err(format!("unknown argument: {other}")),
         }
@@ -102,7 +105,23 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let _log = setup_logging();
+    let _log = setup_logging(!args.mcp);
+    if args.mcp {
+        let rt = runtime();
+        return rt.block_on(async {
+            let db = match Database::open(&db_path()) {
+                Ok(d) => Arc::new(d),
+                Err(e) => {
+                    tracing::error!("MCP failed to open database: {e:#}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let ssh = Arc::new(crate::sshpool::SshManager::new(db.clone()));
+            mcp::serve_stdio(db, ssh.clone()).await;
+            let _ = tokio::time::timeout(Duration::from_secs(5), ssh.close()).await;
+            ExitCode::SUCCESS
+        });
+    }
     if args.serve {
         win::attach_console();
         let rt = runtime();

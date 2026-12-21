@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **MCP server**: `sshpro.exe --mcp` exposes your servers to MCP clients (Antigravity, Claude Desktop, Cursor, VS Code) over stdio.
+
 ## [0.2.0] - 2026-11-25
 
 SSH Pro AI is now a native Rust app with a Windows installer. Your servers, keys, chats and

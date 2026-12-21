@@ -165,6 +165,8 @@ impl rusqlite::ToSql for Col {
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        let _ = conn.execute_batch("PRAGMA journal_mode = WAL;");
         conn.execute_batch(SCHEMA)?;
         let has_favorite: bool = conn
             .prepare("PRAGMA table_info(chats)")?

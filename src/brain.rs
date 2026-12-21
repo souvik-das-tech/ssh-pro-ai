@@ -102,7 +102,7 @@ impl From<AiError> for BrainError {
 }
 
 /// A server name usable as a Windows folder name.
-fn safe_name(name: &str) -> String {
+pub fn safe_name(name: &str) -> String {
     let s = UNSAFE_NAME.replace_all(name, "_");
     let s = s.trim_matches(|c| c == ' ' || c == '.');
     if s.is_empty() { "server".into() } else { s.to_string() }

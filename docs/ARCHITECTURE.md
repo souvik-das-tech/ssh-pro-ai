@@ -23,9 +23,10 @@ them from disk, so UI changes show up on a reload without rebuilding.
 
 | File | Responsibility |
 |---|---|
-| `src/main.rs` | Entry point. Starts the backend and the window: single instance per data folder, window sized to the screen, title bar following light/dark, save dialog for backups, links opened in the browser. `--serve` runs the backend only. |
+| `src/main.rs` | Entry point. Starts the backend and the window: single instance per data folder, window sized to the screen, title bar following light/dark, save dialog for backups, links opened in the browser. `--serve` runs the backend only; `--mcp` runs the stdio MCP server. |
+| `src/mcp.rs` | Stdio MCP server (newline-delimited JSON-RPC 2.0) for Antigravity, Claude Desktop, Cursor, and VS Code. Reuses the database, connection pool, allowlist, secret masking, SFTP, server-to-server copy/pipe, and audit log. |
 | `src/server.rs` | axum REST API (`/api/...`) and WebSockets (`/ws/events` for app events, `/ws/term` for terminals). Every request is checked against a random per-launch token. Serves the embedded UI. |
-| `src/db.rs` | SQLite store for servers, audit log and chat history. Secret columns go through `crypto.rs`. |
+| `src/db.rs` | SQLite store for servers, audit log and chat history (WAL mode + busy timeout for concurrent GUI and MCP access). Secret columns go through `crypto.rs`. |
 | `src/crypto.rs` | Windows DPAPI protect/unprotect (`dpapi:` + base64). |
 | `src/sshpool.rs` | Connection pool on russh: run commands, probe OS and status, interactive shells, SFTP upload/download (folders as one tar.gz), server-to-server `copy` and `pipe` relayed through the app. Trust-on-first-use host keys. |
 | `src/safety.rs`, `src/shlex.rs` | Classifies shell and PowerShell commands as read-only or changing (allowlist with per-tool argument checks, quoting-, substitution- and pipe-aware; network tools with dynamic or piped data count as changes), masks secrets in output for the AI (`redact_secrets`), and wraps `sudo` so the password goes through stdin. `shlex.rs` splits and quotes words exactly like a POSIX shell. |

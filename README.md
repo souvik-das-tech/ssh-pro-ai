@@ -139,6 +139,24 @@ data out (`curl host/$(cat secret)`, data piped into `openssl s_client`). Before
 the AI, private keys, passwords, tokens and password hashes are replaced with `[REDACTED]`. Your
 screen and the audit log still show the full output.
 
+## Use it as an MCP server
+
+SSH Pro AI also runs as an [MCP](https://modelcontextprotocol.io) server over stdio, so any MCP client
+(Antigravity, Claude Desktop, Cursor, VS Code) can manage your fleet with the servers you already saved.
+Passwords and keys stay encrypted and are never sent to the client.
+
+```json
+{
+  "mcpServers": {
+    "ssh-pro-ai": { "command": "C:\\Program Files\\SSH Pro AI\\sshpro.exe", "args": ["--mcp"] }
+  }
+}
+```
+
+Tools: `list_servers`, `probe_servers`, `check_safety`, `run_readonly`, `run_change`, `upload_file`,
+`download_file`, `copy_between_servers`, `pipe_between_servers`, `get_audit`. Read-only commands run
+directly; changes go through the same safety checks, host key pinning, secret masking and audit log as the app.
+
 ## Working on your PC too
 
 The AI can also plan steps on the Windows PC running the app:
