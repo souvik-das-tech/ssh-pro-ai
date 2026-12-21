@@ -23,6 +23,7 @@ SSH Pro AI is one Rust binary with an embedded web UI. It runs in three ways.
 | | `SSHPRO_DATA_DIR` | data folder | see table above |
 | | `SSHPRO_LOG` | log filter (`info`, `debug`, ...) | `info` |
 | | `SSHPRO_AGY` | path of the AGY CLI | looked up on `PATH` |
+| | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` (`OPENAI_BASE_URL`), `GEMINI_API_KEY` | API keys for the AI providers (the UI can store them too) | unset |
 
 Command-line flags win over environment variables.
 
@@ -64,8 +65,14 @@ or `docker compose up -d` with `SSHPRO_TOKEN=...` in a `.env` file. Browse to
 - Upgrade: rebuild or pull the image, then `docker compose up -d`.
 - Back up with **Backup** in the UI (a `.sshpro` file with credentials in plain text: guard it) or
   by copying the volume together with `secret.key` / `SSHPRO_SECRET_KEY`.
-- AI chat: mount an `agy` binary and its sign-in folder (see the README). Terminals, Direct mode and
-  `--mcp` need nothing extra.
+- AI chat: the easiest way in a container is an API key: `-e ANTHROPIC_API_KEY=...` (or
+  `OPENAI_API_KEY`, `GEMINI_API_KEY`), or add one in the UI under **AI providers**. CLIs (`agy`,
+  `claude`, `codex`) are not in the image; mount one with its sign-in folder if you want it.
+  Ollama on the Docker host is found automatically at `host.docker.internal:11434`: add
+  `--add-host=host.docker.internal:host-gateway` on Linux and let Ollama listen on all interfaces
+  (`OLLAMA_HOST=0.0.0.0`). Or run Ollama as another container and set `OLLAMA_HOST=http://ollama:11434`
+  for SSH Pro AI.
+  Terminals, Direct mode and `--mcp` need nothing extra.
 
 ## Security when it listens on the network
 

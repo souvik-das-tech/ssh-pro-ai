@@ -20,6 +20,7 @@ use crate::agy::{agy_available, AgyProvider, AiError, AGY_INSTALL_URL};
 use crate::db::{Database, Server};
 use crate::localexec::run_local;
 use crate::paths::{data_dir, home_dir};
+use crate::providers::{self, ChatProvider};
 use crate::router::{classify, pick_default, AUTO, FAST_PREFERENCE, SMART_PREFERENCE};
 use crate::safety::{is_local_read_only, is_read_only, redact_secrets};
 use crate::sshpool::{PipeProgress, Progress, SshManager};
@@ -73,7 +74,7 @@ pub fn default_model() -> String {
 }
 
 pub fn no_brain() -> String {
-    format!("AI chat needs the AGY CLI ({AGY_INSTALL_URL}). Install it, then restart the app.")
+    format!("AI chat needs an AI brain: install the AGY CLI ({AGY_INSTALL_URL}) or add Claude, OpenAI, Gemini or another CLI / API under AI providers.")
 }
 
 static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\r").unwrap());
@@ -196,6 +197,8 @@ fn compact(v: &Value) -> String {
 #[derive(Clone)]
 pub enum Provider {
     Agy(Arc<AgyProvider>),
+    /// Claude / Codex / Gemini CLI, a custom command, or an HTTP API
+    Chat(Arc<ChatProvider>),
     #[cfg(test)]
     Script(Arc<tests::ScriptProvider>),
 }
@@ -204,6 +207,7 @@ impl Provider {
     async fn start(&self, instructions: &str) -> Result<(), AiError> {
         match self {
             Provider::Agy(p) => p.start(instructions).await,
+            Provider::Chat(p) => p.start(instructions).await,
             #[cfg(test)]
             Provider::Script(_) => Ok(()),
         }
@@ -212,6 +216,7 @@ impl Provider {
     async fn ask(&self, message: &str) -> Result<String, AiError> {
         match self {
             Provider::Agy(p) => p.ask(message).await,
+            Provider::Chat(p) => p.ask(message).await,
             #[cfg(test)]
             Provider::Script(p) => p.ask(message),
         }
@@ -220,6 +225,7 @@ impl Provider {
     async fn reset(&self) {
         match self {
             Provider::Agy(p) => p.reset().await,
+            Provider::Chat(p) => p.reset().await,
             #[cfg(test)]
             Provider::Script(_) => {}
         }
@@ -228,6 +234,7 @@ impl Provider {
     async fn close(&self) {
         match self {
             Provider::Agy(p) => p.close().await,
+            Provider::Chat(p) => p.close().await,
             #[cfg(test)]
             Provider::Script(_) => {}
         }
@@ -236,6 +243,7 @@ impl Provider {
     async fn after_cancel(&self) {
         match self {
             Provider::Agy(p) => p.after_cancel().await,
+            Provider::Chat(p) => p.after_cancel().await,
             #[cfg(test)]
             Provider::Script(_) => {}
         }
@@ -628,10 +636,21 @@ impl Brain {
 
     /// Live list from `agy models`; new models appear without a code change.
     pub async fn models(&self) -> Result<Vec<Value>, BrainError> {
-        if agy_available().is_none() {
-            return Err(BrainError::Runtime(no_brain()));
+        let mut models = Vec::new();
+        let mut agy_error = None;
+        if agy_available().is_some() {
+            match crate::agy::list_models().await {
+                Ok(m) => models = m,
+                Err(e) => agy_error = Some(e),
+            }
         }
-        let models = crate::agy::list_models().await?;
+        models.extend(providers::all_models().await);
+        if models.is_empty() {
+            return Err(match agy_error {
+                Some(e) => e.into(),
+                None => BrainError::Runtime(no_brain()),
+            });
+        }
         self.st().labels = models
             .iter()
             .map(|m| (val_str(m.get("id")), val_str(m.get("label"))))
@@ -760,6 +779,9 @@ impl Brain {
         if let Some(f) = &self.factory {
             return Ok(f(&model));
         }
+        if providers::split_model(&model).is_some() {
+            return Ok(Provider::Chat(ChatProvider::new(&model)?));
+        }
         Ok(Provider::Agy(AgyProvider::new(&model, crate::agy::agy_workspace())?))
     }
 
@@ -768,6 +790,7 @@ impl Brain {
         self.factory.is_some()
             || self.provider.lock().unwrap().is_some()
             || agy_available().is_some()
+            || providers::any_configured()
     }
 
     pub fn warm_up(self: &Arc<Self>) {

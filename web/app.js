@@ -608,10 +608,10 @@ function setMode(mode) {
   busyUI();
   $$('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
   $('#composer').classList.toggle('direct', mode === 'direct');
-  const noAgy = mode === 'ai' && S.meta.agy === null;
+  const noAgy = mode === 'ai' && S.meta.ai === false;
   $('#agyMissing').hidden = !noAgy;
   $('#chatEmpty').classList.toggle('dim', noAgy);
-  $('#prompt').placeholder = noAgy ? 'AI chat needs the AGY CLI — see above, or switch to Direct mode'
+  $('#prompt').placeholder = noAgy ? 'AI chat needs an AI brain (API key or CLI) — see above, or switch to Direct mode'
     : mode === 'ai' ? 'Ask in any language — e.g. “sob server er node version check koro”' : 'Shell command to run on every target server — e.g. df -h /';
   updateComposerHint();
 }
@@ -1096,7 +1096,7 @@ async function send() {
   const target = targetLabel();
   const user = userBubble({ mode: S.mode, text, target });
   if (S.mode === 'ai') {
-    if (S.meta.agy === null) { $('#agyMissing').hidden = false; return toast('AI chat needs the AGY CLI — install it first', 'bad'); }
+    if (S.meta.ai === false) { $('#agyMissing').hidden = false; return toast('AI chat needs an AI brain — set up an AI provider first', 'bad'); }
     if (w.busy) return toast('The AI is still working in this window — wait, stop it, or open a new window (Alt+N)', 'bad');
     RW = w;
     w.log.appendChild(user);
@@ -1854,8 +1854,122 @@ async function loadServers() {
   render();
 }
 
-// The AI brain: every model runs on the AGY CLI.
-const brainName = () => 'AGY';
+// ---- AI providers: API keys and CLIs next to AGY
+async function openProviders() {
+  $('#providersModal').hidden = false;
+  await renderProviders(true);
+}
+
+// quick: draw the cards at once, then fill in the models (the live list can take a few seconds)
+async function renderProviders(quick = false) {
+  const body = $('#providersBody');
+  let data;
+  try { data = await api('/api/ai/providers'); } catch (err) { body.textContent = err.message; return; }
+  let mdata = { models: [], current: S.meta.model };
+  if (!quick) { try { mdata = await api('/api/ai/models'); } catch { /* none connected yet */ } }
+  const current = mdata.current;
+  $('#provActive').textContent = !S.meta.ai ? 'No AI connected yet — pick one below.'
+    : current === AUTO ? 'Active: ⚡ Auto (fast ↔ smart)' : `Active model: ${(mdata.models.find((m) => m.id === current) || {}).label || current}`;
+  const modelsOf = (id) => mdata.models.filter((m) => (id === 'agy' ? !m.provider : m.provider === id));
+  const useRow = (id) => {
+    const list = modelsOf(id);
+    if (!list.length) return '';
+    const active = current !== AUTO && list.some((m) => m.id === current);
+    return `<div class="use-row"><select class="use-sel">${options(list)}</select>
+      <button type="button" class="btn btn-sm" data-act="use">${active ? 'Switch model' : 'Use this'}</button>${active ? '<span class="badge read">active</span>' : ''}</div>`;
+  };
+  const badge = (ok, text) => `<span class="badge ${ok ? 'read' : 'change'}">${esc(text)}</span>`;
+  const agyCard = `<div class="prov" data-id="agy"><div class="prov-head"><b>AGY (Antigravity) CLI</b> ${badge(!!data.agy, data.agy ? 'found' : 'not found')}</div>
+    <p class="hint">${data.agy ? esc(data.agy) + ' — its models appear in the list automatically.' : 'Optional. Install it, run <code>agy</code> once and sign in, then restart.'} <a href="#" id="agyGuide">Install guide</a></p>${data.agy ? useRow('agy') : ''}</div>`;
+  body.innerHTML = agyCard + data.providers.map((p) => {
+    const local = p.type === 'local';
+    const api_ = p.type === 'api';
+    const key = api_ ? `<label class="field"><span>API key ${p.key_set ? '<em>' + (p.key_from_env ? 'set from the environment' : 'saved') + ' — leave empty to keep it</em>' : ''}</span>
+        <input type="password" name="api_key" placeholder="${p.key_set ? '••••••••' : 'paste your key'}" autocomplete="off"></label>` : '';
+    const base = api_ || local ? `<label class="field"><span>${local ? 'Address' : 'Base URL'} <em>${local ? 'where it runs — ' + (p.reachable ? 'answering' : 'not answering') : 'optional'}</em></span>
+        <input name="base_url" value="${esc(p.base_url)}" placeholder="${esc(p.effective_base || p.default_base)}" autocomplete="off"></label>` : '';
+    const cmd = !api_ ? `<label class="field"><span>${p.id === 'custom-cli' ? 'Command' : 'Path'} <em>${p.id === 'custom-cli' ? 'reads the prompt on stdin, prints the answer' : 'optional — found automatically'}</em></span>
+        <input name="command" value="${esc(p.command)}" placeholder="${p.id === 'custom-cli' ? 'ollama run llama3.1' : esc(p.detected || 'not found on PATH')}" autocomplete="off"></label>` : '';
+    const status = local ? (p.reachable ? 'running' : p.configured ? 'set' : 'not running') : p.configured ? (api_ ? 'ready' : 'found') : (api_ ? 'no key' : 'not found');
+    return `<form class="prov" data-id="${p.id}" autocomplete="off">
+      <div class="prov-head"><b>${esc(p.label)}</b> ${badge(p.configured, status)}
+        ${p.help_url ? `<a href="#" class="prov-link" data-url="${esc(p.help_url)}">get one</a>` : ''}</div>
+      <p class="hint">${esc(p.help)}</p>
+      ${!p.configured && p.install ? `<p class="hint">${local ? 'Then pull a model' : 'Install'}: <code>${esc(p.install)}</code>${local ? ' and keep Ollama running' : ', then log in once by running its command in a terminal, and press Save'}.</p>` : ''}
+      ${p.configured ? useRow(p.id) : ''}
+      <div class="grid2">${key}${base}${cmd}
+        <label class="field ${api_ || p.id === 'custom-cli' ? '' : ''}"><span>Extra model names <em>optional, comma separated</em></span>
+        <input name="models" value="${esc(p.models)}" placeholder="model-a, model-b" autocomplete="off"></label></div>
+      <div class="row-end" style="gap:8px">
+        <span class="hint prov-msg" style="margin-right:auto"></span>
+        ${p.key_set && !p.key_from_env ? '<button type="button" class="btn btn-ghost btn-sm" data-act="clear">Remove key</button>' : ''}
+        <button type="button" class="btn btn-sm" data-act="test">Test</button>
+        <button type="submit" class="btn btn-primary btn-sm">Save</button>
+      </div></form>`;
+  }).join('');
+  hydrateIcons(body);
+  if (quick) {
+    api('/api/ai/models').then(() => {
+      if (!$('#providersModal').hidden && !body.contains(document.activeElement)) renderProviders(false);
+    }).catch(() => {});
+  }
+  const open = (url) => api('/api/open', { url }).catch((err) => toast(err.message, 'bad'));
+  const guide = $('#agyGuide'); if (guide) guide.onclick = (e) => { e.preventDefault(); open(data.agy_install_url); };
+  $$('.use-row', body).forEach((row) => {
+    const btn = $('[data-act=use]', row);
+    const sel = $('.use-sel', row);
+    const cur = sel.querySelector(`option[value="${CSS.escape(current)}"]`);
+    if (cur) sel.value = current;
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try { await useModel(sel.value); await renderProviders(); } catch (err) { toast(err.message, 'bad'); btn.disabled = false; }
+    };
+  });
+  $$('.prov-link', body).forEach((a) => (a.onclick = (e) => { e.preventDefault(); open(a.dataset.url); }));
+  $$('form.prov', body).forEach((f) => {
+    const msg = $('.prov-msg', f);
+    const values = () => Object.fromEntries(new FormData(f).entries());
+    const save = async (extra = {}) => { await api('/api/ai/providers', { id: f.dataset.id, ...values(), ...extra }); };
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try { await save(); toast('Saved', 'ok'); await refreshAfterProviders(); await renderProviders(); } catch (err) { msg.textContent = err.message; }
+    });
+    $('[data-act=test]', f).onclick = async () => {
+      msg.textContent = 'Testing…';
+      try {
+        await save();
+        const r = await api(`/api/ai/providers/${f.dataset.id}/test`, {});
+        msg.textContent = (r.ok ? '✓ ' : '✗ ') + r.message;
+        msg.style.color = r.ok ? 'var(--ok)' : 'var(--bad)';
+        if (r.ok) refreshAfterProviders();
+      } catch (err) { msg.textContent = err.message; msg.style.color = 'var(--bad)'; }
+    };
+    const clear = $('[data-act=clear]', f);
+    if (clear) clear.onclick = async () => { try { await save({ clear_key: true }); await refreshAfterProviders(); await renderProviders(); } catch (err) { msg.textContent = err.message; } };
+  });
+}
+
+// Switch the AI model (also used by the setup dialog); every window starts a fresh chat on it.
+async function useModel(id) {
+  const { model } = await api('/api/ai/model', { model: id });
+  S.meta.model = model;
+  S.wins.forEach((w) => clearChat(w));
+  $('#autoPill').hidden = model !== AUTO;
+  await loadModels();
+  toast('AI switched — new chat started', 'ok');
+}
+
+async function refreshAfterProviders() {
+  S.meta = await api('/api/meta');
+  $('#brandSub').textContent = `v${S.meta.version} · ${S.meta.ai ? 'AI ready' : 'no AI brain yet'}`;
+  $('#modelPill .pulse').style.background = S.meta.ai ? '' : 'var(--bad)';
+  setMode(S.mode);
+  if (S.meta.ai) loadModels();
+}
+
+const brainName = () => 'AI';
+$('#btnProviders').onclick = openProviders;
+$('#agyProviders').onclick = openProviders;
 
 const AUTO = 'auto';
 const options = (list) => list.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
@@ -1953,16 +2067,16 @@ async function boot() {
     S.meta = await api('/api/meta');
     if (S.meta.theme && S.meta.theme !== document.documentElement.dataset.theme) applyTheme(S.meta.theme, false);
     $('#modelName').textContent = S.meta.model || 'AI';
-    const brains = [S.meta.agy && 'AGY'].filter(Boolean);
-    $('#brandSub').textContent = `v${S.meta.version} · ${brains.length ? brains.join(' + ') : 'AI'} brain${brains.length ? '' : ' (not found)'}`;
-    if (!brains.length) {
+    $('#brandSub').textContent = `v${S.meta.version} · ${S.meta.ai ? 'AI ready' : 'no AI brain yet'}`;
+    if (!S.meta.ai) {
       $('#modelPill .pulse').style.background = 'var(--bad)';
-      $('#modelName').textContent = 'No AI brain installed';
+      $('#modelName').textContent = 'No AI brain connected';
       setMode(S.mode);
     } else {
       loadModels();
     }
     await restoreWins();
+    if (!S.meta.ai) setTimeout(openProviders, 400); // first run: go straight to the AI setup
   } catch (err) {
     toast(err.message, 'bad');
   }

@@ -38,7 +38,9 @@ window and lets an AI do the repetitive part without ever handing it the keys.
   (**Direct** mode, no AI needed).
 - 🤖 **AI ops chat**: plain-language requests in English, Banglish or Hinglish, answered with a
   per-server table. The AI can also search the web for CVEs, release notes and latest versions.
-- 🧠 **Pick your model**: Gemini, Claude and GPT-OSS through the AGY CLI. Switch any time, or let
+- 🧠 **Bring your own AI**: AGY, **Claude Code CLI**, **Codex CLI**, **Gemini CLI**, any command,
+  or an API key for **Claude**, **OpenAI** (and any OpenAI-compatible server such as Ollama,
+  OpenRouter, Groq), or **Gemini**. Mix them and switch any time, or let
   **⚡ Auto** pick a fast model for quick checks and a smart one for troubleshooting, security
   and changes.
 - 🛡️ **Safe by design**: an allowlist decides what counts as read-only. Everything else waits for
@@ -131,7 +133,45 @@ Things to know when it is reachable over the network:
   MCP server work without it. To use the chat, mount an `agy` binary you have signed in with
   (`-v ~/.local/bin/agy:/usr/local/bin/agy:ro -v ~/.gemini:/home/sshpro/.gemini`).
 
-### Enable the AI chat (AGY CLI)
+### Connect an AI
+
+SSH Pro AI needs one AI brain for the chat; everything else (servers, terminals, Direct mode,
+MCP) works without. Click the ✨ button next to the model picker (**AI providers**), fill in a key
+or path, press **Test**, then pick a model from the list. You can connect several and mix them,
+also in **⚡ Auto** (fast model for quick checks, smart model for the hard ones).
+
+| Provider | What you need | Notes |
+|---|---|---|
+| **Claude API** | API key (or `ANTHROPIC_API_KEY`) | live model list |
+| **OpenAI API / compatible** | API key (or `OPENAI_API_KEY`); a **base URL** for Ollama `http://localhost:11434/v1`, OpenRouter, Groq, DeepSeek, LM Studio, vLLM | key optional for local servers |
+| **OpenRouter** | API key from openrouter.ai/keys (or `OPENROUTER_API_KEY`) | one key, hundreds of models; names like `anthropic/claude-sonnet-4.5` |
+| **Ollama (local)** | [Ollama](https://ollama.com) running, with a model pulled, e.g. `ollama pull qwen2.5:14b` | found automatically, no key, nothing leaves your machine |
+| **LM Studio / llama.cpp / vLLM (local)** | their local server running (LM Studio: Start Server, port 1234; llama.cpp: set the address to `http://127.0.0.1:8080/v1`) | no key; set the model's context to 16k tokens or more |
+| **Gemini API** | API key (or `GEMINI_API_KEY`) | free tier in Google AI Studio |
+| **Claude Code CLI** | `claude` installed and logged in | tools are switched off, it only plans |
+| **Codex CLI** | `codex` installed and logged in | run read-only |
+| **Gemini CLI** | `gemini` installed and logged in | |
+| **Custom command** | any command that reads the prompt on stdin and prints the answer, e.g. `ollama run llama3.1` | `{model}` is replaced by the model name |
+| **AGY CLI** | see below | also searches the web |
+
+**Local models.** If Ollama is running, SSH Pro AI finds it by itself (at `127.0.0.1:11434`, or
+`OLLAMA_HOST`; inside Docker at `host.docker.internal`) and lists the models you pulled, with
+sizes. Pick one and use it like any other AI; the chat then works offline and no server name or
+output leaves the machine. Tips: the instructions are long, so use a model of about 7B parameters
+or more that follows instructions and JSON well (Qwen 2.5 14B, Llama 3.1 8B / 3.3 70B,
+Mistral Small); tiny models plan badly. SSH Pro AI asks Ollama for a 16k context window itself;
+for LM Studio and llama.cpp set it in their settings. The first answer is slow while the model
+loads (the app waits up to 15 minutes). Local models cannot search the web.
+
+How it stays safe: the AI never runs anything. It only returns a plan, and the app runs it through
+the same allowlist, approval and canary rules whatever provider is used. What a provider sees is the
+same as with AGY: server names, folders, tags, user, OS, and command output with secrets masked, but
+**sent to the provider you chose** (an API or cloud CLI), so pick a local model (Ollama) if that must
+stay in-house. API keys are stored encrypted (DPAPI on Windows, AES-GCM on Linux) and are never
+shown again. In Docker, pass `-e ANTHROPIC_API_KEY=... -e OPENAI_API_KEY=... -e GEMINI_API_KEY=...`.
+Only AGY can search the web for CVEs and release notes; API providers answer from their own knowledge.
+
+### Enable the AI chat with AGY (optional)
 
 The AI runs through the **AGY (Antigravity) CLI** installed on your own PC, so nothing needs to
 be installed on your servers.
@@ -207,6 +247,11 @@ screen and the audit log still show the full output.
 SSH Pro AI also runs as an [MCP](https://modelcontextprotocol.io) server over stdio, so any MCP client
 (Antigravity, Claude Desktop, Cursor, VS Code) can manage your fleet with the servers you already saved.
 Passwords and keys stay encrypted and are never sent to the client.
+
+**No AI setup needed here.** In MCP mode the client's own model does the thinking (Claude in Claude
+Desktop, Gemini in Antigravity, ...) and uses that client's account and tokens. SSH Pro AI only
+provides the tools, so the **AI setup** (AGY, API keys, local models) is for the app's own chat and
+is not used by `--mcp`.
 
 ```json
 {

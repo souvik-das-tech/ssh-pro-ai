@@ -7,6 +7,16 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Bring your own AI**: besides AGY, the chat now runs on the Claude Code CLI, Codex CLI, Gemini
+  CLI, any custom command (stdin to stdout, e.g. `ollama run`), and the Claude, OpenAI
+  (including OpenAI-compatible servers through a base URL), OpenRouter and Gemini APIs. Set them up under
+  **AI setup** (button in the chat toolbar, opens by itself on first run; **Use this** switches the
+  active AI at any time, install hints for the CLIs), mix models of different providers, and use them in Auto. API keys
+  are encrypted and also read from `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`.
+  Model ids are `<provider>:<model>`; ids without a prefix stay AGY models.
+- **Local models**: Ollama is detected automatically (models listed with sizes, no key, 16k context
+  requested, long waits allowed), and LM Studio / llama.cpp / vLLM work through their local
+  OpenAI-compatible address. In Docker the host's server is found at `host.docker.internal`.
 - **Ubuntu / Debian**: builds and runs on Linux. `sshpro` starts the backend and opens the UI in
   Chrome / Chromium (app window) or the default browser; `packaging/linux/build-deb.sh` builds a
   `.deb` with a desktop entry and an optional `sshpro` systemd service. Saved SSH secrets are
@@ -16,7 +26,7 @@ All notable changes are listed here. The format follows
   `SSHPRO_HOST`, `SSHPRO_PORT`, `SSHPRO_TOKEN`) let the web UI listen on the network behind a fixed
   access token; the browser asks for it on `/login`. `/healthz` is open for health checks.
 - CI now runs the tests on Ubuntu as well, builds the `.deb` and checks the Docker image.
-- **MCP server**: `sshpro.exe --mcp` exposes your servers to MCP clients (Antigravity, Claude Desktop, Cursor, VS Code) over stdio.
+- **MCP server** (needs no AI setup: the MCP client's own model and tokens are used): `sshpro.exe --mcp` exposes your servers to MCP clients (Antigravity, Claude Desktop, Cursor, VS Code) over stdio.
 
 ## [0.2.0] - 2026-11-25
 

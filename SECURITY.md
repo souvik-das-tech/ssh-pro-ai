@@ -29,8 +29,10 @@ Only the latest release on `main` gets security fixes.
   reverse proxy, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 - Credentials are encrypted at rest: Windows DPAPI (bound to the current Windows user), or
   AES-256-GCM on Linux / Docker with a key from `SSHPRO_SECRET_KEY` or a 0600 `secret.key`.
-- The AI provider receives server names, folders, tags, user and OS only, never hosts, IPs or
-  credentials.
+- The AI provider (AGY, a CLI, or an API you configured) receives server names, folders, tags,
+  user and OS only, never hosts, IPs or credentials. Command output is sent to it with secrets
+  masked, so choose a local model if the output must not leave your network. API keys of providers
+  are encrypted at rest like SSH secrets and are never returned by the API.
 - Commands are classified by an allowlist (`src/safety.rs`). Anything not provably read-only
   needs the user's approval and rolls out canary-first. Arguments are checked too: options that
   write files or run programs (`sed …w`, `sort -o`, `curl -o`, `awk 'print > f'`, `find -fprint`,

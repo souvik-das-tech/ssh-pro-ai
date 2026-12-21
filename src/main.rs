@@ -16,6 +16,7 @@ mod importer;
 mod localexec;
 mod mcp;
 mod paths;
+mod providers;
 mod router;
 mod safety;
 mod server;

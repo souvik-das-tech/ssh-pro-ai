@@ -31,6 +31,7 @@ use crate::brain::{load_settings, save_settings, BrainError, Emit, Windows};
 use crate::db::Database;
 use crate::importer::import_termix;
 use crate::paths::{data_dir, termix_db, which};
+use crate::providers;
 use crate::router::AUTO;
 use crate::sshpool::SshManager;
 use crate::util::{truthy, val_int, val_str};
@@ -262,6 +263,8 @@ impl Backend {
             .route("/api/ai/windows", post(ai_open_window))
             .route("/api/ai/windows/{win}", delete(ai_close_window))
             .route("/api/ai/models", get(ai_models))
+            .route("/api/ai/providers", get(ai_providers).post(ai_save_provider))
+            .route("/api/ai/providers/{id}/test", post(ai_test_provider))
             .route("/api/ai/model", post(ai_set_model))
             .route("/api/ai/auto", post(ai_set_auto))
             .route("/api/chats", get(list_chats))
@@ -284,6 +287,11 @@ impl Backend {
             }
         }
         self.windows.main.warm_up();
+        let me = self.clone();
+        tokio::spawn(async move {
+            providers::detect().await; // Ollama / LM Studio already running: start the AI on it
+            me.windows.main.warm_up();
+        });
         self.spawn_probe(self.db.list_servers().iter().map(|s| s.id).collect());
         let me = self.clone();
         tokio::spawn(async move {
@@ -383,9 +391,10 @@ async fn static_file(Path(path): Path<String>) -> Response {
 }
 
 async fn meta(State(app): App) -> ApiResult {
+    providers::detect().await; // a running Ollama / LM Studio counts as an AI brain
     let termix = termix_db();
     Ok(Json(json!({
-        "version": env!("CARGO_PKG_VERSION"), "model": app.windows.main.model(), "agy": agy_available(),
+        "version": env!("CARGO_PKG_VERSION"), "model": app.windows.main.model(), "agy": agy_available(), "ai": app.windows.main.available(),
         "agy_install_url": AGY_INSTALL_URL, "data_dir": data_dir().to_string_lossy(),
         "termix_db": termix.is_file().then(|| termix.to_string_lossy().into_owned()),
         "ssh_exe": which("ssh").map(|p| p.to_string_lossy().into_owned()),
@@ -584,8 +593,34 @@ async fn ai_close_window(State(app): App, Path(w): Path<String>) -> ApiResult {
     Ok(Json(json!({"ok": true})))
 }
 
+async fn ai_providers() -> ApiResult {
+    providers::detect().await;
+    Ok(Json(json!({"providers": providers::status(), "agy": agy_available(), "agy_install_url": AGY_INSTALL_URL})))
+}
+
+async fn ai_save_provider(State(app): App, raw: Bytes) -> ApiResult {
+    let b = body(&raw)?;
+    providers::save(&val_str(b.get("id")), &b).map_err(bad)?;
+    app.emit(json!({"type": "ai.providers"}));
+    ai_providers().await
+}
+
+async fn ai_test_provider(Path(id): Path<String>) -> ApiResult {
+    match providers::test(&id).await {
+        Ok(message) => Ok(Json(json!({"ok": true, "message": message}))),
+        Err(e) => Ok(Json(json!({"ok": false, "message": e}))),
+    }
+}
+
 async fn ai_models(State(app): App) -> ApiResult {
     let models = app.windows.models().await?;
+    // AGY is not installed but another provider is: the saved AGY model cannot run, use the first one
+    let current = app.windows.main.model();
+    if current != AUTO && agy_available().is_none() && providers::split_model(&current).is_none() {
+        if let Some(first) = models.first().map(|m| val_str(m.get("id"))) {
+            app.windows.set_model(&first).await;
+        }
+    }
     Ok(Json(json!({"models": models, "current": app.windows.main.model(), "auto": app.windows.main.auto_models().await})))
 }
 
