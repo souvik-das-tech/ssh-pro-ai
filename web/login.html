@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SSH Pro AI · Sign in</title>
+  <link rel="icon" href="/static/icon.png">
+  <style>
+    :root { --bg:#f4f6fb; --card:#fff; --fg:#111827; --mut:#6b7280; --line:#e5e7eb; --acc:#4f46e5; --bad:#dc2626; }
+    @media (prefers-color-scheme: dark) { :root { --bg:#0b0f17; --card:#131a26; --fg:#e5e7eb; --mut:#9ca3af; --line:#243044; --acc:#818cf8; } }
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; display:grid; place-items:center; background:var(--bg); color:var(--fg);
+           font:15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    form { width:min(380px, 92vw); background:var(--card); border:1px solid var(--line); border-radius:14px; padding:28px; }
+    img { width:44px; height:44px; border-radius:10px; }
+    h1 { margin:12px 0 4px; font-size:20px; }
+    p { margin:0 0 18px; color:var(--mut); font-size:13.5px; }
+    input { width:100%; padding:10px 12px; border-radius:9px; border:1px solid var(--line); background:transparent; color:inherit; font:inherit; }
+    input:focus { outline:2px solid var(--acc); outline-offset:1px; }
+    button { width:100%; margin-top:12px; padding:10px; border:0; border-radius:9px; background:var(--acc); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+    button:disabled { opacity:.6; cursor:wait; }
+    .err { color:var(--bad); min-height:1.4em; margin:10px 0 0; font-size:13px; }
+  </style>
+</head>
+<body>
+<form id="f">
+  <img src="/static/icon.png" alt="">
+  <h1>SSH Pro AI</h1>
+  <p>Enter the access token of this server (<code>SSHPRO_TOKEN</code>, or the one printed in its log).</p>
+  <input id="t" type="password" placeholder="Access token" autocomplete="current-password" autofocus required>
+  <button id="b">Sign in</button>
+  <div class="err" id="e"></div>
+</form>
+<script>
+  const f = document.getElementById('f'), t = document.getElementById('t'), b = document.getElementById('b'), e = document.getElementById('e');
+  f.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    b.disabled = true; e.textContent = '';
+    try {
+      const res = await fetch('/api/meta', { headers: { 'X-Token': t.value.trim() } });
+      if (!res.ok) throw new Error(res.status === 403 ? 'Wrong access token.' : 'Server error ' + res.status);
+      localStorage.setItem('sshpro.token', t.value.trim());
+      location.replace('/');
+    } catch (err) {
+      e.textContent = err.message || String(err);
+      b.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>

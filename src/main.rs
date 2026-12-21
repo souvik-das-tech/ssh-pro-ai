@@ -1,8 +1,9 @@
-//! Entry point: `sshpro.exe` (desktop window), `sshpro.exe --serve` (backend only, prints the URL
-//! to open in a browser; for development), or `sshpro.exe --mcp` (stdio MCP server for AI clients).
+//! Entry point: `sshpro` (Windows: desktop window; Linux: starts the backend and opens the UI in
+//! the browser), `sshpro --serve` (backend only, prints the URL; used for servers and Docker, see
+//! `--host`, `--port`, `--token`), or `sshpro --mcp` (stdio MCP server for AI clients).
 //!
-//! The window is a native WebView2 view (wry + tao) showing the web UI in web/,
-//! served by the Rust backend on 127.0.0.1 with a per-launch token.
+//! The Windows window is a native WebView2 view (wry + tao) showing the web UI in web/, served by
+//! the Rust backend on 127.0.0.1 with a per-launch token.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -33,6 +34,7 @@ use crate::server::Backend;
 const TITLE: &str = "SSH Pro AI";
 
 /// Messages to the window's event loop.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug)]
 enum UserEvent {
     /// another start of the app: come to the front
@@ -62,26 +64,53 @@ fn setup_logging(stderr_logs: bool) -> tracing_appender::non_blocking::WorkerGua
 struct Args {
     serve: bool,
     mcp: bool,
+    host: String,
     port: u16,
+    token: Option<String>,
 }
 
+const USAGE: &str = "usage: sshpro [--serve] [--host ADDR] [--port N] [--token SECRET] [--mcp]
+  --serve   backend only (no window); print the URL to open in a browser
+  --host    address to listen on (default 127.0.0.1; 0.0.0.0 = reachable from the network,
+            then an access token is required). Env: SSHPRO_HOST
+  --port    port to listen on (default: any free port). Env: SSHPRO_PORT
+  --token   fixed access token, at least 12 characters (default: random per start). Env: SSHPRO_TOKEN
+  --mcp     run as a stdio MCP server for AI clients";
+
 fn parse_args() -> Result<Args, String> {
-    let mut args = Args { serve: false, mcp: false, port: 0 };
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    let mut args = Args {
+        serve: false,
+        mcp: false,
+        host: env("SSHPRO_HOST").unwrap_or_else(|| "127.0.0.1".into()),
+        port: match env("SSHPRO_PORT") {
+            Some(p) => p.trim().parse().map_err(|_| "SSHPRO_PORT must be a number".to_string())?,
+            None => 0,
+        },
+        token: env("SSHPRO_TOKEN"),
+    };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--serve" => args.serve = true,
             "--mcp" => args.mcp = true,
+            "--host" => args.host = it.next().ok_or("--host needs an address")?,
             "--port" => args.port = it.next().and_then(|p| p.parse().ok()).ok_or("--port needs a number")?,
-            "-h" | "--help" => {
-                return Err(
-                    "usage: sshpro [--serve] [--port N] [--mcp]\n  --serve  backend only; print the URL\n  --mcp    run as a stdio MCP server for AI clients".into(),
-                )
-            }
-            other => return Err(format!("unknown argument: {other}")),
+            "--token" => args.token = Some(it.next().ok_or("--token needs a value")?),
+            "-h" | "--help" => return Err(USAGE.into()),
+            other => return Err(format!("unknown argument: {other}\n{USAGE}")),
+        }
+    }
+    if let Some(t) = &args.token {
+        if t.len() < 12 {
+            return Err("the access token must be at least 12 characters".into());
         }
     }
     Ok(args)
+}
+
+fn is_loopback(host: &str) -> bool {
+    host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 fn runtime() -> tokio::runtime::Runtime {
@@ -89,11 +118,91 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 /// Open the database and start the backend; returns it with the UI's URL.
-async fn start_backend(port: u16) -> anyhow::Result<(Arc<Backend>, String)> {
+async fn start_backend(host: &str, port: u16, token: Option<String>) -> anyhow::Result<(Arc<Backend>, String)> {
     let db = Arc::new(Database::open(&db_path())?);
-    let backend = Backend::new(db, None);
-    let url = server::serve(backend.clone(), port).await?;
+    let backend = Backend::new(db, token);
+    let url = server::serve(backend.clone(), host, port).await?;
     Ok((backend, url))
+}
+
+/// Wait for Ctrl+C or (Docker stop, systemd) SIGTERM.
+async fn wait_for_stop() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+/// Backend without a native window: servers, Docker, and the Linux desktop (with `open_browser`).
+fn run_server(args: Args, open_browser: bool) -> ExitCode {
+    win::attach_console();
+    let open_to_network = !is_loopback(&args.host);
+    if open_to_network && args.token.is_none() {
+        eprintln!("No SSHPRO_TOKEN set: using a random access token for this run (set SSHPRO_TOKEN to keep one).");
+    }
+    let rt = runtime();
+    rt.block_on(async {
+        let (backend, url) = match start_backend(&args.host, args.port, args.token.clone()).await {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!("Backend failed to start: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        if open_to_network {
+            // the token is what protects every server in the list: show it only where the operator looks
+            let port = url.split("://").nth(1).and_then(|r| r.split('/').next()).and_then(|h| h.rsplit(':').next()).unwrap_or("");
+            let token = url.rsplit("?t=").next().unwrap_or("");
+            println!("SSH Pro AI {} listening on {}:{port}", env!("CARGO_PKG_VERSION"), args.host);
+            let hint = if args.token.is_some() { ".".to_string() } else { format!(": {token}") };
+            println!("Open http://<this-host>:{port}/ and sign in with the access token{hint}");
+        } else {
+            println!("{url}");
+        }
+        if open_browser {
+            open_ui(&url);
+        }
+        wait_for_stop().await;
+        let _ = tokio::time::timeout(Duration::from_secs(10), backend.shutdown()).await;
+        ExitCode::SUCCESS
+    })
+}
+
+/// Linux desktop: an app-style window of Chrome / Chromium / Edge when there is one, else the
+/// default browser.
+#[cfg(not(windows))]
+fn open_ui(url: &str) {
+    if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return; // headless
+    }
+    for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"] {
+        if let Some(path) = paths::which(name) {
+            let started = std::process::Command::new(path)
+                .arg(format!("--app={url}"))
+                .arg("--class=sshpro")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            if started.is_ok() {
+                return;
+            }
+        }
+    }
+    server::open_in_browser(url);
+}
+
+#[cfg(windows)]
+fn open_ui(url: &str) {
+    server::open_in_browser(url);
 }
 
 fn main() -> ExitCode {
@@ -123,27 +232,14 @@ fn main() -> ExitCode {
         });
     }
     if args.serve {
-        win::attach_console();
-        let rt = runtime();
-        return rt.block_on(async {
-            let (backend, url) = match start_backend(args.port).await {
-                Ok(x) => x,
-                Err(e) => {
-                    eprintln!("Backend failed to start: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            println!("{url}");
-            let _ = tokio::signal::ctrl_c().await;
-            let _ = tokio::time::timeout(Duration::from_secs(10), backend.shutdown()).await;
-            ExitCode::SUCCESS
-        });
+        return run_server(args, false);
     }
-    run_window(args.port)
+    run_window(args)
 }
 
 #[cfg(windows)]
-fn run_window(port: u16) -> ExitCode {
+fn run_window(args: Args) -> ExitCode {
+    let port = args.port;
     use tao::dpi::LogicalSize;
     use tao::event::{Event, StartCause, WindowEvent};
     use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -158,7 +254,7 @@ fn run_window(port: u16) -> ExitCode {
     };
 
     let rt = runtime();
-    let (backend, url) = match rt.block_on(start_backend(port)) {
+    let (backend, url) = match rt.block_on(start_backend("127.0.0.1", port, None)) {
         Ok(x) => x,
         Err(e) => {
             tracing::error!("Backend failed to start: {e:#}");
@@ -299,10 +395,10 @@ fn run_window(port: u16) -> ExitCode {
     })
 }
 
+/// Linux has no native window: start the backend and show the UI in the browser.
 #[cfg(not(windows))]
-fn run_window(_port: u16) -> ExitCode {
-    eprintln!("The desktop window needs Windows; use --serve and open the URL in a browser.");
-    ExitCode::FAILURE
+fn run_window(args: Args) -> ExitCode {
+    run_server(args, true)
 }
 
 /// Small Win32 helpers: console for --serve, taskbar identity, single instance, dark title bar.

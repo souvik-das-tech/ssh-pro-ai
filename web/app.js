@@ -1,7 +1,20 @@
 'use strict';
 
 /* ================================================================ basics */
-const TOKEN = new URLSearchParams(location.search).get('t') || '';
+// The token comes in the URL (desktop app, first visit) or from the login page (kept in this browser).
+const TOKEN = (() => {
+  const given = new URLSearchParams(location.search).get('t');
+  if (given) {
+    if (location.hostname !== '127.0.0.1' && location.hostname !== 'localhost') {
+      try { localStorage.setItem('sshpro.token', given); } catch { /* private mode */ }
+      history.replaceState(null, '', location.pathname); // keep it out of the address bar
+    }
+    return given;
+  }
+  try { return localStorage.getItem('sshpro.token') || ''; } catch { return ''; }
+})();
+if (!TOKEN) location.replace('/login');
+const WS = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -66,6 +79,10 @@ async function api(path, body, method) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 403) { // wrong or changed access token: ask again
+    try { localStorage.removeItem('sshpro.token'); } catch { /* private mode */ }
+    location.replace('/login');
+  }
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data;
 }
@@ -1350,7 +1367,7 @@ function renderAnswer(ev) {
 
 /* ================================================================ events */
 function connectEvents() {
-  const ws = new WebSocket(`ws://${location.host}/ws/events?t=${encodeURIComponent(TOKEN)}`);
+  const ws = new WebSocket(`${WS}/ws/events?t=${encodeURIComponent(TOKEN)}`);
   ws.onmessage = (m) => onEvent(JSON.parse(m.data));
   ws.onopen = () => loadServers().catch(() => {}); // re-sync anything missed while disconnected
   ws.onclose = () => setTimeout(connectEvents, 1500);
@@ -1568,7 +1585,7 @@ function connectTerm(t) {
   setTermState(t, 'connecting', `Connecting to ${t.name}…`);
   fitTerm(t);
   const cols = t.term.cols || 120, rows = t.term.rows || 32;
-  const ws = new WebSocket(`ws://${location.host}/ws/term?server=${t.serverId}&cols=${cols}&rows=${rows}&t=${encodeURIComponent(TOKEN)}`);
+  const ws = new WebSocket(`${WS}/ws/term?server=${t.serverId}&cols=${cols}&rows=${rows}&t=${encodeURIComponent(TOKEN)}`);
   ws.binaryType = 'arraybuffer';
   t.ws = ws;
   ws.onmessage = (m) => {

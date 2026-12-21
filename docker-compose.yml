@@ -1,0 +1,17 @@
+# docker compose up -d      then open http://<server-ip>:8080
+# Put the token in a .env file next to this one:  SSHPRO_TOKEN=a-long-random-secret
+services:
+  sshpro:
+    build: .
+    # image: ghcr.io/souvik-das-tech/ssh-pro-ai:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"            # use "127.0.0.1:8080:8080" to keep it behind a reverse proxy
+    environment:
+      SSHPRO_TOKEN: ${SSHPRO_TOKEN:?set SSHPRO_TOKEN in .env (at least 12 characters)}
+      # SSHPRO_SECRET_KEY: ${SSHPRO_SECRET_KEY:-}   # 64 hex chars (openssl rand -hex 32); see README
+    volumes:
+      - sshpro-data:/data
+
+volumes:
+  sshpro-data:

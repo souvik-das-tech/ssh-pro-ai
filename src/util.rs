@@ -136,7 +136,7 @@ pub fn expand(path: &str) -> String {
     out
 }
 
-/// `os.path.join(a, b)` with Windows separators.
+/// `os.path.join(a, b)` for paths on this computer (backslash on Windows, slash elsewhere).
 pub fn win_join(a: &str, b: &str) -> String {
     if a.is_empty() {
         return b.to_string();
@@ -144,7 +144,7 @@ pub fn win_join(a: &str, b: &str) -> String {
     if a.ends_with('\\') || a.ends_with('/') {
         format!("{a}{b}")
     } else {
-        format!("{a}\\{b}")
+        format!("{a}{}{b}", std::path::MAIN_SEPARATOR)
     }
 }
 
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(posix_split("b"), ("".into(), "b".into()));
         assert_eq!(posix_join("/tmp", "x"), "/tmp/x");
         assert_eq!(posix_join("/tmp/", "x"), "/tmp/x");
-        assert_eq!(win_join("C:\\a", "b"), "C:\\a\\b");
+        assert_eq!(win_join("C:\\a", "b"), format!("C:\\a{}b", std::path::MAIN_SEPARATOR));
         std::env::set_var("SSHPRO_TEST_VAR", "V");
         assert_eq!(expand("%SSHPRO_TEST_VAR%\\x"), "V\\x");
         assert_eq!(expand("$SSHPRO_TEST_VAR/x"), "V/x");

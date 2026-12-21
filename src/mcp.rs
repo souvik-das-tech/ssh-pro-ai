@@ -623,7 +623,7 @@ async fn tool_download_file(ctx: &Arc<McpContext>, args: &Map<String, Value>) ->
         let from = from.clone();
         let dst = if multi {
             let folder = win_join(&base_to, &safe_name(&s.name));
-            if folder.ends_with('\\') { folder } else { format!("{folder}\\") }
+            if folder.ends_with(['\\', '/']) { folder } else { format!("{folder}{}", std::path::MAIN_SEPARATOR) }
         } else {
             base_to.clone()
         };
@@ -1017,7 +1017,7 @@ mod tests {
         assert_eq!(parsed["sudo_count"], 1);
 
         args.insert("target".into(), json!("local"));
-        args.insert("command".into(), json!("Get-ChildItem"));
+        args.insert("command".into(), json!(if cfg!(windows) { "Get-ChildItem" } else { "ls -la" }));
         let res = dispatch_tool(&ctx, "check_safety", &args).await;
         let parsed: Value = serde_json::from_str(res["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(parsed["read_only"], true);

@@ -23,8 +23,12 @@ Only the latest release on `main` gets security fixes.
 
 ## Security model in short
 
-- The backend listens on `127.0.0.1` only and every request needs a random per-launch token.
-- Credentials are encrypted at rest with Windows DPAPI (bound to the current Windows user).
+- By default the backend listens on `127.0.0.1` only and every request needs a random per-launch
+  token. Docker / server installs can listen on the network (`--host 0.0.0.0`); they require a
+  fixed token of at least 12 characters (`SSHPRO_TOKEN`) and should sit behind a VPN or an HTTPS
+  reverse proxy, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+- Credentials are encrypted at rest: Windows DPAPI (bound to the current Windows user), or
+  AES-256-GCM on Linux / Docker with a key from `SSHPRO_SECRET_KEY` or a 0600 `secret.key`.
 - The AI provider receives server names, folders, tags, user and OS only, never hosts, IPs or
   credentials.
 - Commands are classified by an allowlist (`src/safety.rs`). Anything not provably read-only

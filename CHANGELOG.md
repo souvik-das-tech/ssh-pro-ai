@@ -7,6 +7,15 @@ All notable changes are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Ubuntu / Debian**: builds and runs on Linux. `sshpro` starts the backend and opens the UI in
+  Chrome / Chromium (app window) or the default browser; `packaging/linux/build-deb.sh` builds a
+  `.deb` with a desktop entry and an optional `sshpro` systemd service. Saved SSH secrets are
+  encrypted with AES-256-GCM (key in `secret.key` or `SSHPRO_SECRET_KEY`), data lives in
+  `~/.local/share/ssh-pro-ai`, and local AI steps run in bash.
+- **Docker**: `Dockerfile` and `docker-compose.yml`. `--host`, `--port` and `--token` (or
+  `SSHPRO_HOST`, `SSHPRO_PORT`, `SSHPRO_TOKEN`) let the web UI listen on the network behind a fixed
+  access token; the browser asks for it on `/login`. `/healthz` is open for health checks.
+- CI now runs the tests on Ubuntu as well, builds the `.deb` and checks the Docker image.
 - **MCP server**: `sshpro.exe --mcp` exposes your servers to MCP clients (Antigravity, Claude Desktop, Cursor, VS Code) over stdio.
 
 ## [0.2.0] - 2026-11-25

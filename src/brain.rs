@@ -41,7 +41,32 @@ const HISTORY_TO_AI: usize = 8000; // chars of an earlier chat handed to a fresh
 const CHAT_EVENTS: &[&str] =
     &["chat.user", "ai.plan", "ai.decision", "ai.result", "ai.answer", "ai.error", "exec.start", "exec.result"];
 
-pub const INSTRUCTIONS: &str = include_str!("instructions.txt");
+const INSTRUCTIONS_TEXT: &str = include_str!("instructions.txt");
+
+/// Label of local steps in the UI: "PS" (PowerShell) on Windows, "$" (bash) elsewhere.
+#[cfg(windows)]
+const LOCAL_PROMPT: &str = "PS";
+#[cfg(not(windows))]
+const LOCAL_PROMPT: &str = "$";
+
+/// The AI's instructions. The text is written for the Windows app; on Linux the "local" steps are
+/// bash on the computer (or container) the app runs on, with POSIX paths.
+pub fn instructions() -> String {
+    if cfg!(windows) {
+        return INSTRUCTIONS_TEXT.to_string();
+    }
+    INSTRUCTIONS_TEXT
+        .replace("this PC (the user's Windows laptop where the app runs)", "this computer (the Linux machine or container where the app runs)")
+        .replace(r#"{"local": "PowerShell command", "cwd": "D:\\path (optional)""#, r#"{"local": "bash command", "cwd": "/path (optional)""#)
+        .replace(r#""from": "C:\\local\\file-or-folder""#, r#""from": "/local/file-or-folder""#)
+        .replace(r#""to": "C:\\local\\folder\\ (optional)""#, r#""to": "/local/folder/ (optional)""#)
+        .replace(
+            r#"run on this PC in Windows PowerShell 5.1, non-interactively: find files (`Get-ChildItem "$env:USERPROFILE\Downloads" -Filter "*name*"`), build a project (`npm ci; npm run build`), `git status`. Escape backslashes in the JSON ("C:\\x"). Use full paths"#,
+            r#"run on this computer in bash (`bash -c`), non-interactively: find files (`find ~/Downloads -iname "*name*"`), build a project (`npm ci && npm run build`), `git status`. Use full paths"#,
+        )
+        .replace(r#"A "to" ending in "\\" or naming"#, r#"A "to" ending in "/" or naming"#)
+        .replace("this PC", "this computer")
+}
 
 pub fn default_model() -> String {
     std::env::var("SSHPRO_AGY_MODEL").unwrap_or_else(|_| "gemini-3.8-flash-medium".into())
@@ -289,8 +314,8 @@ fn expand(steps: &[&Value], by_id: &IndexMap<i64, Server>) -> (Vec<Step>, IndexM
             let cwd = Some(val_str(step.get("cwd")).trim().to_string()).filter(|c| !c.is_empty());
             if !command.is_empty() {
                 let label = match &cwd {
-                    Some(c) => format!("PS {c}> {command}"),
-                    None => format!("PS> {command}"),
+                    Some(c) => format!("{LOCAL_PROMPT} {c}> {command}"),
+                    None => format!("{LOCAL_PROMPT}> {command}"),
                 };
                 local.push(Step { kind: Kind::Local, command, cwd, timeout, label, from: String::new(), to: String::new() });
             }
@@ -761,7 +786,7 @@ impl Brain {
                     p
                 }
             };
-            provider.start(INSTRUCTIONS).await
+            provider.start(&instructions()).await
         });
         let abort = handle.abort_handle();
         let fut = async move {
@@ -1628,11 +1653,12 @@ pub mod tests {
             json!({"servers": [99], "command": "ignored"}),
         ];
         let (local, phases) = phases(&steps, &by_id);
-        assert_eq!(local[0].label, "PS D:\\app> npm run build");
+        assert_eq!(local[0].label, format!("{LOCAL_PROMPT} D:\\app> npm run build"));
         assert_eq!(phases.len(), 2);
         let Phase::Servers(t) = &phases[0] else { panic!() };
         assert_eq!(t[&1].len(), 2);
-        assert_eq!(t[&2][0].to, "C:\\out\\b\\");
+        let sep = std::path::MAIN_SEPARATOR;
+        assert_eq!(t[&2][0].to, format!("C:\\out{sep}b{sep}"));
         let Phase::Cross(c) = &phases[1] else { panic!() };
         assert_eq!((c.src, c.dst, c.key.as_str()), (1, 2, "x1"));
         assert_eq!(c.label, "copy a:/a/data -> b:/b/ (verify: checksum)");

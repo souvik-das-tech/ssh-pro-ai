@@ -1,0 +1,6 @@
+# Settings of the optional "sshpro" web service (systemctl enable --now sshpro).
+# Reach it at http://<this-server-ip>:8080 and sign in with the token.
+SSHPRO_HOST=0.0.0.0
+SSHPRO_PORT=8080
+# Required (at least 12 characters). Create one with:  openssl rand -base64 24
+SSHPRO_TOKEN=

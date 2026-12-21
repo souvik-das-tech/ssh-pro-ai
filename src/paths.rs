@@ -1,5 +1,6 @@
-//! Filesystem locations. Runtime data (db, logs, settings) lives in %LOCALAPPDATA%\SSH-Pro-AI, the
-//! same folder the earlier Python version used, so existing servers and chats are kept.
+//! Filesystem locations. Runtime data (db, logs, settings) lives in %LOCALAPPDATA%\SSH-Pro-AI on
+//! Windows (the same folder the earlier Python version used) and in $XDG_DATA_HOME/ssh-pro-ai
+//! (default ~/.local/share/ssh-pro-ai) on Linux. SSHPRO_DATA_DIR overrides both (Docker: /data).
 
 use std::path::PathBuf;
 
@@ -9,11 +10,18 @@ pub const APP_NAME: &str = "SSH-Pro-AI";
 pub fn data_dir() -> PathBuf {
     let base = match std::env::var_os("SSHPRO_DATA_DIR") {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => {
+        _ if cfg!(windows) => {
             let local = std::env::var_os("LOCALAPPDATA")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home_dir().join("AppData").join("Local"));
             local.join(APP_NAME)
+        }
+        _ => {
+            let share = std::env::var_os("XDG_DATA_HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home_dir().join(".local").join("share"));
+            share.join("ssh-pro-ai")
         }
     };
     let _ = std::fs::create_dir_all(&base);

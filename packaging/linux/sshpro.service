@@ -1,0 +1,21 @@
+[Unit]
+Description=SSH Pro AI web service
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/default/sshpro
+
+[Service]
+User=sshpro
+Group=sshpro
+EnvironmentFile=/etc/default/sshpro
+Environment=SSHPRO_DATA_DIR=/var/lib/sshpro
+ExecStart=/usr/bin/sshpro --serve
+Restart=on-failure
+StateDirectory=sshpro
+StateDirectoryMode=0700
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

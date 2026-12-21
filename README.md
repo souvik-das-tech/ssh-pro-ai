@@ -10,7 +10,7 @@ and an AI ops assistant that plans the work while *you* stay in control.**
 [![Tests](https://github.com/souvik-das-tech/ssh-pro-ai/actions/workflows/tests.yml/badge.svg)](https://github.com/souvik-das-tech/ssh-pro-ai/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-B7410E.svg)
-![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6.svg)
+![Platform: Windows, Ubuntu, Docker](https://img.shields.io/badge/platform-Windows%20%7C%20Ubuntu%20%7C%20Docker-0078D6.svg)
 
 </div>
 
@@ -67,6 +67,69 @@ protected your PC": choose **More info > Run anyway**.
 
 Open **SSH Pro AI** and add your first server with **Add server**. SSH, terminals and Direct mode
 work right away; only the AI chat needs the AGY CLI.
+
+### Ubuntu / Debian
+
+Download **`ssh-pro-ai_<version>_amd64.deb`** (or build it yourself, see below) and install it:
+
+```bash
+sudo apt install ./ssh-pro-ai_0.2.0_amd64.deb
+sshpro            # starts the app and opens it in Chrome / Chromium (app window) or your default browser
+```
+
+Linux has no native window: `sshpro` runs the backend on 127.0.0.1 and opens the UI in your
+browser, with a random token per start. Your servers are stored in `~/.local/share/ssh-pro-ai`
+and the SSH keys and passwords in it are encrypted with AES-256-GCM. The key is created on first
+use in `secret.key` (mode 0600) in that folder, or taken from `SSHPRO_SECRET_KEY` (64 hex
+characters, `openssl rand -hex 32`). Anyone who can read both the database and the key can read
+the secrets, so keep backups of them apart. "Local" AI steps (build, find a file) run in bash on
+that computer.
+
+To run it as an always-on service on a server instead (reach it from other computers):
+
+```bash
+sudoedit /etc/default/sshpro      # set SSHPRO_TOKEN (openssl rand -base64 24)
+sudo systemctl enable --now sshpro
+# then open http://<server-ip>:8080 and sign in with the token
+```
+
+### Docker
+
+Run it on any machine with Docker and use it from a browser through the machine's IP and port:
+
+```bash
+docker run -d --name sshpro --restart unless-stopped \
+  -p 8080:8080 \
+  -e SSHPRO_TOKEN="$(openssl rand -base64 24)" \
+  -v sshpro-data:/data \
+  ghcr.io/souvik-das-tech/ssh-pro-ai:latest        # or build it: docker build -t sshpro .
+```
+
+Open **`http://<host-ip>:8080`** and sign in with the token (the browser remembers it). With
+`docker compose up -d` (see [docker-compose.yml](docker-compose.yml)) put `SSHPRO_TOKEN=...` in a
+`.env` file first. Without `SSHPRO_TOKEN` a random token is generated and printed in
+`docker logs sshpro` on every start.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `SSHPRO_TOKEN` | access token for the web UI and API (at least 12 characters) | random per start |
+| `SSHPRO_PORT` / `SSHPRO_HOST` | listen port / address | `8080` / `0.0.0.0` |
+| `SSHPRO_SECRET_KEY` | key for the saved SSH secrets (64 hex chars) | generated in `/data/secret.key` |
+| `SSHPRO_DATA_DIR` | data folder (mount a volume here) | `/data` |
+
+Things to know when it is reachable over the network:
+
+- **Anyone with the token controls every server in the list.** The connection is plain HTTP, so
+  expose it only on a trusted network or VPN, or put it behind a reverse proxy with HTTPS (Caddy,
+  nginx, Traefik; WebSockets must be passed through). Use `-p 127.0.0.1:8080:8080` to publish it
+  to the host only.
+- For better protection of the saved SSH secrets, give the container `SSHPRO_SECRET_KEY` instead
+  of keeping the key in the data volume.
+- "This PC" in the UI means the container: uploads and downloads use its filesystem (`/data`
+  is the only part that survives). Backups are downloaded through the browser as usual.
+- The **AI chat** needs the AGY CLI, which is not in the image. Terminals, Direct mode and the
+  MCP server work without it. To use the chat, mount an `agy` binary you have signed in with
+  (`-v ~/.local/bin/agy:/usr/local/bin/agy:ro -v ~/.gemini:/home/sshpro/.gemini`).
 
 ### Enable the AI chat (AGY CLI)
 
@@ -171,6 +234,9 @@ The AI can also plan steps on the Windows PC running the app:
 Read-only local checks (`Get-ChildItem`, `git status`, `node -v`) run at once. Every other local
 command, upload and download needs your approval.
 
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for every setting, running as a service, reverse
+proxy setup and the security notes for network use.
+
 ## Your data
 
 | What | Where |
@@ -180,13 +246,14 @@ command, upload and download needs your approval.
 | Chosen AI model, Auto models, light/dark | `%LOCALAPPDATA%\SSH-Pro-AI\settings.json` |
 
 Passwords, private keys, key passphrases and sudo passwords are encrypted with **Windows DPAPI**,
-so they can only be decrypted by your Windows user on this PC. Uninstalling the app keeps this
+so they can only be decrypted by your Windows user on this PC (on Ubuntu / Docker: AES-256-GCM,
+see above). Uninstalling the app keeps this
 folder. Data from the earlier Python version of SSH Pro AI opens as it is.
 
 ### Backup and restore
 
-Because DPAPI is tied to your Windows account, copying the database file to another PC loses all
-credentials. Use **Backup** in the sidebar instead. It exports a `.sshpro` file with all servers
+Because DPAPI is tied to your Windows account (and the Linux key is tied to its `secret.key`),
+copying the database file to another computer loses all credentials. Use **Backup** in the sidebar instead. It exports a `.sshpro` file with all servers
 and their credentials **in plain text**, so treat it like the keys themselves. Restoring it (on
 any PC) adds the servers and skips ones already present (same host, port and user). Nothing is
 overwritten or deleted.
@@ -219,6 +286,10 @@ build.cmd        :: -> target\release\sshpro.exe (+ WebView2Loader.dll, keep the
 installer.cmd    :: -> target\installer\SSH-Pro-AI-Setup-<version>.exe
 ```
 
+On Ubuntu / Debian: `sudo apt install build-essential pkg-config`, install Rust, then
+`cargo build --release` (binary `target/release/sshpro`) or `packaging/linux/build-deb.sh` (a
+`.deb`). For Docker: `docker build -t sshpro .`.
+
 `cargo test` runs the test suite: the command safety classifier, secret masking, the database,
 backups, the Termix import, folder transfers, the HTTP token guard, and the AI job loop with a
 scripted AI, so no real servers or AGY account are needed.
@@ -233,7 +304,9 @@ browser, which is handy when working on the UI (`web/`). See
 - [ ] SSH port tunnels
 - [ ] Scheduled health checks (daily disk/RAM/updates report)
 - [ ] Code-signed installer
-- [ ] macOS / Linux support (replace DPAPI with the OS keychain)
+- [x] Ubuntu / Debian package and Docker image
+- [ ] Native Linux window, macOS support
+- [ ] Published Docker image on ghcr.io
 
 Ideas and votes welcome in [Issues](https://github.com/souvik-das-tech/ssh-pro-ai/issues).
 

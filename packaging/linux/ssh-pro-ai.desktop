@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SSH Pro AI
+Comment=Many SSH servers in one window, with an AI ops assistant
+Exec=sshpro
+Icon=ssh-pro-ai
+Terminal=false
+Categories=Network;System;
+StartupWMClass=sshpro

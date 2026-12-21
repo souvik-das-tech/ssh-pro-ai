@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    getent group sshpro >/dev/null || addgroup --system sshpro
+    getent passwd sshpro >/dev/null || adduser --system --ingroup sshpro --home /var/lib/sshpro --no-create-home --shell /usr/sbin/nologin sshpro
+    chmod 640 /etc/default/sshpro
+    chgrp sshpro /etc/default/sshpro
+    systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+exit 0

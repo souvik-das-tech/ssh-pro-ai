@@ -810,6 +810,9 @@ fn mask_ps(command: &str) -> Option<String> {
 }
 
 pub fn is_local_read_only(command: &str) -> bool {
+    if !cfg!(windows) {
+        return is_read_only(command); // local steps are bash here, like on the servers
+    }
     let Some(masked) = mask_ps(command.trim()) else {
         return false;
     };
@@ -1092,6 +1095,7 @@ mod tests {
         assert!(line.contains("sudo -n"));
     }
 
+    #[cfg(windows)] // PowerShell allowlist
     #[test]
     fn local_commands() {
         let read = [

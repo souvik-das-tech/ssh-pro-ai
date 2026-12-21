@@ -7,9 +7,32 @@ on:
 
 jobs:
   cargo-test:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked
+
+  linux-packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: packaging/linux/build-deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ssh-pro-ai-deb
+          path: target/deb/*.deb
+      - name: Docker image builds and answers /healthz
+        run: |
+          docker build -t sshpro:ci .
+          docker run -d --name ci -p 8080:8080 -e SSHPRO_TOKEN=ci-token-123456 sshpro:ci
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/servers)" = 403
+          curl -fsS -H 'X-Token: ci-token-123456' http://127.0.0.1:8080/api/servers

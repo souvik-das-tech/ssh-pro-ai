@@ -1,2 +1,5 @@
 *.cmd text eol=crlf
 *.iss text eol=crlf
+*.sh text eol=lf
+packaging/linux/* text eol=lf
+Dockerfile text eol=lf

@@ -1,6 +1,8 @@
-//! Local backend for the UI: REST + WebSockets on 127.0.0.1 with a random per-launch token.
+//! Backend for the UI: REST + WebSockets, by default on 127.0.0.1 with a random per-launch token.
+//! Docker / server installs listen on another address (`--host 0.0.0.0`) and use a fixed access
+//! token (`SSHPRO_TOKEN`); the browser asks for it once on /login.
 //!
-//! The token keeps other local programs and web pages from driving the API (it can run commands
+//! The token keeps other programs and web pages from driving the API (it can run commands
 //! on every server), so every /api and /ws request must carry it. The web UI (web/) is embedded
 //! in the exe and served from memory.
 
@@ -163,6 +165,8 @@ async fn guard(State(app): App, request: Request, next: Next) -> Response {
         });
         let given = header.or(query).unwrap_or_default();
         if given.is_empty() || !constant_time_eq(&given, &app.token) {
+            // slows down guessing of a hand-picked token
+            tokio::time::sleep(Duration::from_millis(300)).await;
             return ApiError(StatusCode::FORBIDDEN, "forbidden".into()).into_response();
         }
     }
@@ -236,6 +240,8 @@ impl Backend {
     pub fn router(self: &Arc<Self>) -> Router {
         Router::new()
             .route("/", get(index))
+            .route("/login", get(login_page))
+            .route("/healthz", get(healthz))
             .route("/static/{*path}", get(static_file))
             .route("/api/meta", get(meta))
             .route("/api/servers", get(list_servers).post(create_server))
@@ -359,6 +365,16 @@ async fn index() -> Response {
     asset("index.html", true)
 }
 
+/// Where the browser asks for the access token (Docker / server installs).
+async fn login_page() -> Response {
+    asset("login.html", true)
+}
+
+/// For Docker health checks and load balancers: no token, no data.
+async fn healthz() -> &'static str {
+    "ok"
+}
+
 async fn static_file(Path(path): Path<String>) -> Response {
     if path.split('/').any(|p| p == "..") {
         return (StatusCode::NOT_FOUND, "not found").into_response();
@@ -374,7 +390,7 @@ async fn meta(State(app): App) -> ApiResult {
         "termix_db": termix.is_file().then(|| termix.to_string_lossy().into_owned()),
         "ssh_exe": which("ssh").map(|p| p.to_string_lossy().into_owned()),
         "chat": app.windows.main.chat(), "chat_days": CHAT_DAYS, "windows": app.windows.state(),
-        "theme": ui_theme(),
+        "theme": ui_theme(), "platform": std::env::consts::OS,
     })))
 }
 
@@ -472,6 +488,18 @@ pub fn open_in_browser(url: &str) -> bool {
             .args(["url.dll,FileProtocolHandler", url])
             .creation_flags(crate::util::CREATE_NO_WINDOW)
             .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        // headless (Docker, SSH session): there is no browser to open
+        if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            let _ = std::process::Command::new("xdg-open")
+                .arg(url)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+        }
     }
     true
 }
@@ -704,9 +732,10 @@ async fn term_loop(app: Arc<Backend>, socket: WebSocket, server: Option<i64>, co
     let _ = writer.close().await;
 }
 
-/// Bind on 127.0.0.1 (port 0 = any free port), start serving and return the UI's URL.
-pub async fn serve(backend: Arc<Backend>, port: u16) -> anyhow::Result<String> {
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+/// Bind on `host` (127.0.0.1 unless the user opened it up; port 0 = any free port), start
+/// serving and return the UI's URL (with the token) for a browser on this computer.
+pub async fn serve(backend: Arc<Backend>, host: &str, port: u16) -> anyhow::Result<String> {
+    let listener = tokio::net::TcpListener::bind((host, port)).await?;
     let port = listener.local_addr()?.port();
     let router = backend.router();
     tokio::spawn(async move {
@@ -715,7 +744,8 @@ pub async fn serve(backend: Arc<Backend>, port: u16) -> anyhow::Result<String> {
         }
     });
     backend.startup();
-    Ok(format!("http://127.0.0.1:{port}/?t={}", backend.token))
+    let shown = if host == "0.0.0.0" || host == "::" { "127.0.0.1" } else { host };
+    Ok(format!("http://{shown}:{port}/?t={}", backend.token))
 }
 
 #[cfg(test)]

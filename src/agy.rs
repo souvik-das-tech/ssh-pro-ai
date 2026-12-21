@@ -73,6 +73,9 @@ pub fn find_agy() -> Result<PathBuf, AiError> {
         std::env::var_os("SSHPRO_AGY").map(PathBuf::from),
         which("agy"),
         std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("agy").join("bin").join("agy.exe")),
+        Some(crate::paths::home_dir().join(".local").join("bin").join("agy")),
+        Some(crate::paths::home_dir().join(".gemini").join("bin").join("agy")),
+        Some(PathBuf::from("/usr/local/bin/agy")),
     ];
     candidates
         .into_iter()
