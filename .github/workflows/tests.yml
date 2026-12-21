@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: packaging/linux/build-deb.sh
+      - run: bash packaging/linux/build-deb.sh
       - uses: actions/upload-artifact@v4
         with:
           name: ssh-pro-ai-deb
