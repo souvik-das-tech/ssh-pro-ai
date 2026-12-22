@@ -76,7 +76,7 @@ work right away; only the AI chat needs the AGY CLI.
 Download **`ssh-pro-ai_<version>_amd64.deb`** (or build it yourself, see below) and install it:
 
 ```bash
-sudo apt install ./ssh-pro-ai_0.2.0_amd64.deb
+sudo apt install ./ssh-pro-ai_0.2.1_amd64.deb
 sshpro            # starts the app and opens it in Chrome / Chromium (app window) or your default browser
 ```
 

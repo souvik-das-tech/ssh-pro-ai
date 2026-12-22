@@ -6,6 +6,8 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-22
+
 ### Security
 - **IP addresses are masked** before they reach the AI: command output such as `hostname -I` or
   `ip -br a`, error messages, server details and MCP tool results show `[IP_1]`, `[IP_2]`, … The AI
@@ -152,6 +154,7 @@ First public release.
 - Backup and restore (`.sshpro`), Termix import.
 - One-step `setup.cmd` with desktop shortcut.
 
-[Unreleased]: https://github.com/souvik-das-tech/ssh-pro-ai/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/souvik-das-tech/ssh-pro-ai/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/souvik-das-tech/ssh-pro-ai/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/souvik-das-tech/ssh-pro-ai/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/souvik-das-tech/ssh-pro-ai/releases/tag/v0.1.0
