@@ -359,7 +359,7 @@ impl Database {
     fn chat_row(r: &Row) -> rusqlite::Result<Map<String, Value>> {
         let mut m = Map::new();
         m.insert("id".into(), json!(r.get::<_, i64>("id")?));
-        m.insert("title".into(), json!(r.get::<_, String>("title")?));
+        m.insert("title".into(), json!(crate::safety::redact_secrets(&r.get::<_, String>("title")?)));
         m.insert("created_at".into(), json!(r.get::<_, String>("created_at")?));
         m.insert("updated_at".into(), json!(r.get::<_, String>("updated_at")?));
         m.insert("favorite".into(), json!(r.get::<_, i64>("favorite")? != 0));
@@ -374,7 +374,15 @@ impl Database {
             .query_map([chat_id], |r| r.get::<_, String>(0))
             .unwrap()
             .filter_map(|r| r.ok())
-            .filter_map(|e| serde_json::from_str(&e).ok())
+            .filter_map(|e| serde_json::from_str::<Value>(&e).ok())
+            // chats saved before addresses were masked
+            .map(|mut e| {
+                let kind = e["type"].as_str().unwrap_or("");
+                if kind.starts_with("ai.") || (kind == "chat.user" && e["mode"] != "direct") {
+                    crate::brain::redact_value(&mut e);
+                }
+                e
+            })
             .collect();
         chat.insert("events".into(), Value::Array(events));
         Some(Value::Object(chat))
@@ -398,7 +406,11 @@ impl Database {
             chat.insert("messages".into(), json!(r.get::<_, i64>("messages")?));
             let last: Option<String> = r.get("last")?;
             let last: Value = last.and_then(|l| serde_json::from_str(&l).ok()).unwrap_or(Value::Null);
-            let last = match last {
+            let mut last = last;
+                if last["mode"] != "direct" {
+                    crate::brain::redact_value(&mut last);
+                }
+                let last = match last {
                 Value::Object(o) if !o.is_empty() => {
                     let mut m = Map::new();
                     for k in ["text", "mode", "target", "scope"] {

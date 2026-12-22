@@ -47,7 +47,8 @@ window and lets an AI do the repetitive part without ever handing it the keys.
   your approval and rolls out **canary-first** (one server, then the rest).
 - 🔐 **Secrets never leave your PC**: SSH keys and passwords are encrypted with Windows DPAPI.
   The AI only sees server names, folders, tags, user and OS: **never IPs, passwords or keys**.
-  Keys, passwords and tokens that show up in command output are masked before the AI sees them.
+  Keys, passwords, tokens and IP addresses that show up in command output are masked before the AI sees
+  them. [What is masked, and what is not](SECURITY.md#ip-address-masking).
 - 🔁 **Server to server**: copy data or stream a database dump from one server into another,
   checked on both sides, with nothing stored on your PC.
 - 📦 **Uploads and downloads**: send a file or folder from your PC to many servers (folders travel
@@ -165,7 +166,7 @@ loads (the app waits up to 15 minutes). Local models cannot search the web.
 
 How it stays safe: the AI never runs anything. It only returns a plan, and the app runs it through
 the same allowlist, approval and canary rules whatever provider is used. What a provider sees is the
-same as with AGY: server names, folders, tags, user, OS, and command output with secrets masked, but
+same as with AGY: server names, folders, tags, user, OS, and command output with secrets and IP addresses masked, but
 **sent to the provider you chose** (an API or cloud CLI), so pick a local model (Ollama) if that must
 stay in-house. API keys are stored encrypted (DPAPI on Windows, AES-GCM on Linux) and are never
 shown again. In Docker, pass `-e ANTHROPIC_API_KEY=... -e OPENAI_API_KEY=... -e GEMINI_API_KEY=...`.
@@ -239,8 +240,10 @@ just reads, whatever risk the AI claims. Tools that look harmless but can write 
 (`sed 's/x/y/w file'`, `sort -o`, `curl -o`, `awk 'print > f'`, `env rm`, `git branch -D`,
 `systemctl --failed restart x` …) need approval. So do network commands that could carry server
 data out (`curl host/$(cat secret)`, data piped into `openssl s_client`). Before output goes to
-the AI, private keys, passwords, tokens and password hashes are replaced with `[REDACTED]`. Your
-screen and the audit log still show the full output.
+the AI, private keys, passwords, tokens and password hashes are replaced with `[REDACTED]`, and IP
+addresses with numbered placeholders such as `[IP_1]`. The AI chat on your screen shows the same
+placeholders. Direct commands, terminals and the audit log still show the full output. See
+[IP address masking](SECURITY.md#ip-address-masking) for its limits.
 
 ## Use it as an MCP server
 

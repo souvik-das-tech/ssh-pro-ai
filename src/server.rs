@@ -557,7 +557,7 @@ async fn ai_ask(State(app): App, raw: Bytes) -> ApiResult {
     let list = ids(b.get("ids"))?;
     let brain = app.windows.get(win(&b).as_deref(), true)?;
     let job = brain.ask(&prompt, (!list.is_empty()).then_some(list), target(&b).as_deref(), scope(&b).as_ref())?;
-    Ok(Json(json!({"job": job})))
+    Ok(Json(json!({"job": job, "text": crate::safety::redact_secrets(&prompt)})))
 }
 
 async fn ai_approve(State(app): App, raw: Bytes) -> ApiResult {

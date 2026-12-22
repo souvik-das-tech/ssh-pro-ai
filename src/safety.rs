@@ -4,10 +4,12 @@
 //! This is an allowlist on purpose: the AI's own risk label is never trusted alone. "Read-only" also
 //! means nothing leaves the server on its own: network tools with variable or piped data need approval.
 //!
-//! `redact_secrets()` masks keys, passwords and tokens in command output before it goes to the AI.
+//! `redact_secrets()` masks keys, passwords, tokens and real IP addresses in command output
+//! before it goes to the AI.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::sync::{LazyLock, Mutex};
 
 use regex::Regex;
 
@@ -879,7 +881,121 @@ static SECRET_KV: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-/// Mask private keys, passwords, tokens and password hashes so they never reach the AI.
+/// Candidates only; `redact_ips_with` decides by parsing, which beats a hand-written IPv6 regex.
+static IPV6_RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9A-Fa-f]*:[0-9A-Fa-f]*:[0-9A-Fa-f:.]*").unwrap());
+static IPV4_RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}").unwrap());
+/// Addresses spelled with dashes: cloud host names (`ip-10-0-0-5`, `ec2-3-1-2-4.…`) and nip.io/sslip.io.
+static IP_HOSTNAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(ip-|ec2-)([0-9]{1,3}(?:-[0-9]{1,3}){3})|\b([0-9]{1,3}(?:-[0-9]{1,3}){3})(\.(?:nip|sslip)\.io)")
+        .unwrap()
+});
+static IP_PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[IP_([0-9]+)\]").unwrap());
+
+/// Every address masked since the app started; `[IP_n]` is entry n-1. One list for all outputs, so
+/// a number means the same address on every server and different addresses never share one.
+static KNOWN_IPS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Mutex::default);
+
+fn placeholder(known: &mut Vec<String>, addr: String) -> String {
+    let n = known.iter().position(|a| *a == addr).unwrap_or_else(|| {
+        known.push(addr);
+        known.len() - 1
+    });
+    format!("[IP_{}]", n + 1)
+}
+
+/// The placeholder for an IPv4 address, or None if it is one that names no particular machine
+/// (loopback, unspecified, netmask) and stays readable.
+fn mask_v4(known: &mut Vec<String>, ip: Ipv4Addr) -> Option<String> {
+    let bits = u32::from(ip);
+    let netmask = bits.leading_ones() >= 8 && bits.leading_ones() + bits.trailing_zeros() >= 32;
+    (!(ip.is_loopback() || ip.is_unspecified() || netmask)).then(|| placeholder(known, ip.to_string()))
+}
+
+fn parse_v4(text: &str, separator: char) -> Option<Ipv4Addr> {
+    let octets: Vec<u8> = text.split(separator).map(|o| o.parse().ok()).collect::<Option<_>>()?;
+    <[u8; 4]>::try_from(octets).ok().map(Ipv4Addr::from)
+}
+
+fn is_word(c: Option<char>) -> bool {
+    c.is_some_and(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// The IPv6 address inside `text[start..end]`, which may carry a label (`addr:`) or a port.
+fn find_v6(text: &str, start: usize, end: usize) -> Option<(usize, usize, Ipv6Addr)> {
+    let run = &text[start..end];
+    let starts = std::iter::once(0).chain(run.find(':').map(|i| i + 1));
+    let ends = [run.len(), run.trim_end_matches('.').len(), run.rfind(':').unwrap_or(0)];
+    for from in starts {
+        for to in ends {
+            let Some(Ok(ip)) = run.get(from..to).map(str::parse::<Ipv6Addr>) else { continue };
+            let (from, to) = (start + from, start + to);
+            // `std::net` and `Foo::bad` are code, not addresses
+            if !is_word(text[..from].chars().next_back()) && !is_word(text[to..].chars().next()) {
+                return Some((from, to, ip));
+            }
+        }
+    }
+    None
+}
+
+fn redact_ips_with(text: &str, known: &mut Vec<String>) -> String {
+    let text = IP_HOSTNAME.replace_all(text, |c: &regex::Captures| {
+        let (prefix, dashed, suffix) = match c.get(2) {
+            Some(d) => (&c[1], d.as_str(), ""),
+            None => ("", &c[3], &c[4]),
+        };
+        match parse_v4(dashed, '-').and_then(|ip| mask_v4(known, ip)) {
+            Some(mask) => format!("{prefix}{mask}{suffix}"),
+            None => c[0].to_string(),
+        }
+    });
+
+    // IPv6 first, so that `::ffff:1.2.3.4` is taken as one address
+    let mut v6 = String::with_capacity(text.len());
+    let mut done = 0;
+    for m in IPV6_RUN.find_iter(&text) {
+        let Some((from, to, ip)) = find_v6(&text, m.start(), m.end()) else { continue };
+        let mask = match ip.to_ipv4_mapped() {
+            Some(mapped) => mask_v4(known, mapped),
+            None => (!(ip.is_loopback() || ip.is_unspecified())).then(|| placeholder(known, ip.to_string())),
+        };
+        if let Some(mask) = mask {
+            v6.push_str(&text[done..from]);
+            v6.push_str(&mask);
+            done = to;
+        }
+    }
+    v6.push_str(&text[done..]);
+
+    IPV4_RUN
+        .replace_all(&v6, |c: &regex::Captures| {
+            let m = c.get(0).unwrap();
+            let (before, after) = (&v6[..m.start()], &v6[m.end()..]);
+            // part of a longer dotted number (1.3.6.1.4.1) is not an address
+            let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+            let longer = digit(before.chars().next_back())
+                || before.strip_suffix('.').is_some_and(|b| digit(b.chars().next_back()))
+                || digit(after.chars().next())
+                || after.strip_prefix('.').is_some_and(|a| digit(a.chars().next()));
+            match parse_v4(m.as_str(), '.').filter(|_| !longer).and_then(|ip| mask_v4(known, ip)) {
+                Some(mask) => mask,
+                None => m.as_str().to_string(),
+            }
+        })
+        .into_owned()
+}
+
+/// A command written with a placeholder would run literally on the server.
+pub fn has_ip_placeholder(text: &str) -> bool {
+    IP_PLACEHOLDER.is_match(text)
+}
+
+pub const PLACEHOLDER_REFUSED: &str = "Not run: the command contains an [IP_n] placeholder, which only stands \
+    for a hidden address and does not work on a server. Let the server find the address itself (for example \
+    with a shell variable or a pipe), or ask the user to type it.";
+
+/// Mask private keys, passwords, tokens, password hashes and real IP addresses so they never
+/// reach the AI.
 pub fn redact_secrets(text: &str) -> String {
     if text.is_empty() {
         return String::new();
@@ -889,9 +1005,10 @@ pub fn redact_secrets(text: &str) -> String {
     let text = BEARER.replace_all(&text, |c: &regex::Captures| format!("{}{REDACTED}", &c[1])).to_string();
     let text = URL_CREDS.replace_all(&text, |c: &regex::Captures| format!("{}:{REDACTED}@", &c[1])).to_string();
     let text = SHADOW.replace_all(&text, |c: &regex::Captures| format!("{}:{REDACTED}:", &c[1])).to_string();
-    SECRET_KV
+    let text = SECRET_KV
         .replace_all(&text, |c: &fancy_regex::Captures<'_, str>| format!("{}{}{REDACTED}", &c[1], &c[2]))
-        .to_string()
+        .to_string();
+    redact_ips_with(&text, &mut KNOWN_IPS.lock().unwrap())
 }
 
 #[cfg(test)]
@@ -1076,6 +1193,67 @@ mod tests {
         for (raw, masked) in cases {
             assert_eq!(redact_secrets(raw), masked, "{raw}");
         }
+    }
+
+    fn mask(text: &str) -> String {
+        redact_ips_with(text, &mut Vec::new())
+    }
+
+    #[test]
+    fn redacts_ips() {
+        let cases = [
+            ("192.168.1.23 172.17.0.1 192.168.1.23\n", "[IP_1] [IP_2] [IP_1]\n"),
+            (
+                "lo UNKNOWN 127.0.0.1/8 ::1/128\neth0 UP 10.0.0.5/24 fe80::216:3eff:fe1a:b2c3/64",
+                "lo UNKNOWN 127.0.0.1/8 ::1/128\neth0 UP [IP_2]/24 [IP_1]/64",
+            ),
+            ("Connecting to 10.1.2.3...\nping 10.1.2.3: ok", "Connecting to [IP_1]...\nping [IP_1]: ok"),
+            // stuck to a label, a port or a word
+            ("addr:192.168.1.5", "addr:[IP_1]"),
+            ("X-Real-IP:198.51.100.9", "X-Real-IP:[IP_1]"),
+            ("10.0.0.1:8080 src=10.0.0.1 v10.0.0.1 host_10.0.0.1", "[IP_1]:8080 src=[IP_1] v[IP_1] host_[IP_1]"),
+            ("010.000.000.001 10.0.0.1", "[IP_1] [IP_1]"),
+            // IPv6 in its many spellings
+            ("::ffff:203.0.113.5 203.0.113.5", "[IP_1] [IP_1]"),
+            ("[::ffff:203.0.113.5]:443", "[[IP_1]]:443"),
+            ("2001:DB8::1 2001:0db8:0000:0000:0000:0000:0000:0001", "[IP_1] [IP_1]"),
+            ("addr:fe80::1%eth0 inet6:2001:db8::2", "addr:[IP_1]%eth0 inet6:[IP_2]"),
+            ("dns 2001:db8::53.", "dns [IP_1]."),
+            // cloud and wildcard-DNS host names
+            ("ubuntu@ip-10-20-30-40:~$ 10.20.30.40", "ubuntu@ip-[IP_1]:~$ [IP_1]"),
+            ("ec2-3-110-5-6.ap-south-1.compute.amazonaws.com", "ec2-[IP_1].ap-south-1.compute.amazonaws.com"),
+            ("app.203-0-113-7.sslip.io", "app.[IP_1].sslip.io"),
+        ];
+        for (raw, masked) in cases {
+            assert_eq!(mask(raw), masked, "{raw}");
+        }
+    }
+
+    #[test]
+    fn leaves_what_is_not_an_address() {
+        for text in [
+            "127.0.0.1 127.0.0.53 0.0.0.0 ::1 :: ::ffff:127.0.0.1",
+            "netmask 255.255.255.0 broadcast 255.255.255.255",
+            "nginx/1.24.0 version 1.2.3",
+            "999.1.1.1 1.3.6.1.4.1 10.0.0.1.5",
+            "started at 10:23:45 on 2024-01-15",
+            "mac 00:1a:2b:3c:4d:5e",
+            "MD5:16:27:ac:a5:76:28:2d:36:63:1b:56:4d:eb:df:a6:48",
+            "use std::net::IpAddr; Foo::bad()",
+            "root:x:0:0:root:/root:/bin/bash",
+        ] {
+            assert_eq!(mask(text), text);
+        }
+    }
+
+    #[test]
+    fn numbers_are_shared_across_outputs() {
+        let a = redact_secrets("from 198.18.7.1");
+        let b = redact_secrets("from 198.18.7.2");
+        assert_ne!(a, b);
+        assert_eq!(redact_secrets("from 198.18.7.1"), a);
+        assert_eq!(redact_secrets(&a), a);
+        assert!(has_ip_placeholder(&a) && !has_ip_placeholder("echo [IP_x]"));
     }
 
     #[test]

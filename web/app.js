@@ -1105,7 +1105,9 @@ async function send() {
     if (!w.title) w.title = text.slice(0, 48);
     setBusy(true);
     try {
-      const { job } = await api('/api/ai/ask', { win: w.id, prompt: text, ids: S.target === 'all' ? [] : ids, target, scope: scopeNow(ids) });
+      const { job, text: masked } = await api('/api/ai/ask', { win: w.id, prompt: text, ids: S.target === 'all' ? [] : ids, target, scope: scopeNow(ids) });
+      // the chat shows no IP addresses, including ones typed here
+      if (masked !== text) user.replaceWith(userBubble({ mode: S.mode, text: masked, target }));
       RW = w;
       if (!w.jobs.has(job)) w.jobs.set(job, { col, rounds: new Map(), statusEl: null, servers: ids.length });
       else col.parentElement.remove(); // its first event arrived before this reply and drew the job already

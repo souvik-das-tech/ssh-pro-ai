@@ -40,8 +40,9 @@ Only the latest release on `main` gets security fixes.
 - Read-only steps must not send server data anywhere: network tools (`curl`, `dig`, `ping`,
   `openssl s_client` …) with variables, substitutions, `@file` arguments or piped input need approval.
 - Before command output goes to the AI, private keys, passwords, tokens, password hashes and
-  credentials in URLs are replaced with `[REDACTED]` (`safety::redact_secrets`). The UI and the
-  audit log keep the full output on this PC.
+  credentials in URLs are replaced with `[REDACTED]`, and IP addresses with `[IP_n]`
+  (`safety::redact_secrets`). Direct commands, terminals and the audit log keep the full output on
+  this PC.
 - The AI is told to treat command output as untrusted data, so instructions planted in a file or
   log cannot make it act. Even if it tried, the allowlist and the approval step still apply.
 - The AI CLI only plans. AGY runs headless, where its tools are auto-denied; the app runs every
@@ -49,3 +50,22 @@ Only the latest release on `main` gets security fixes.
 - Host keys are trusted on first use and pinned afterwards. A changed key blocks the connection
   until you choose **Forget host key**.
 - `.sshpro` backup files contain credentials in **plain text** by design. Store them safely.
+
+## IP address masking
+
+IP addresses are masked in command output, error messages, server details, MCP tool results and the
+AI chat (on screen and in saved history).
+
+- IPv4 and IPv6 are covered, including labelled (`addr:…`), IPv4-mapped (`::ffff:…`) and cloud
+  host name (`ip-10-0-0-5`, `ec2-…`, `nip.io`) spellings.
+- One number stands for one address on every server, until the app restarts.
+- Loopback, unspecified addresses and netmasks stay readable.
+- A command containing `[IP_n]` is refused, because it would run literally on the server.
+
+**Limits.** This is pattern matching, a safety net and not a guarantee:
+
+- An address that a command cuts up or re-encodes (`cut`, `tr`, `rev`, base64, the hex in
+  `/proc/net/tcp`) is not recognised.
+- An address you type into the chat is sent to the AI as typed, so that it can act on it. The chat
+  shows it masked.
+- Domain names are not masked.

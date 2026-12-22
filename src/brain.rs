@@ -22,7 +22,9 @@ use crate::localexec::run_local;
 use crate::paths::{data_dir, home_dir};
 use crate::providers::{self, ChatProvider};
 use crate::router::{classify, pick_default, AUTO, FAST_PREFERENCE, SMART_PREFERENCE};
-use crate::safety::{is_local_read_only, is_read_only, redact_secrets};
+use crate::safety::{
+    has_ip_placeholder, is_local_read_only, is_read_only, redact_secrets, PLACEHOLDER_REFUSED,
+};
 use crate::sshpool::{PipeProgress, Progress, SshManager};
 use crate::util::{head_chars, human_size, positive_number, tail_chars, truthy, val_int, val_str, win_join, ExecResult};
 
@@ -162,6 +164,16 @@ pub fn output_for_ai(output: &str) -> String {
     let head: String = chars[..OUTPUT_HEAD].iter().collect();
     let end: String = chars[chars.len() - tail..].iter().collect();
     format!("{head}\n…[{cut} lines cut]…\n{end}")
+}
+
+/// Mask every string in data bound for the AI (keys are ours and stay).
+pub fn redact_value(value: &mut Value) {
+    match value {
+        Value::String(s) => *s = redact_secrets(s),
+        Value::Array(a) => a.iter_mut().for_each(redact_value),
+        Value::Object(o) => o.values_mut().for_each(redact_value),
+        _ => {}
+    }
 }
 
 /// One entry per distinct (command, exit, error, output): twenty servers printing the same
@@ -569,6 +581,10 @@ impl Brain {
 
     /// Send an event to the UI, tagged with its chat; history events are also stored.
     pub fn emit(&self, mut event: Value) {
+        // nothing in the AI chat shows an address, neither on screen nor in the saved history
+        if event["type"].as_str().is_some_and(|t| t.starts_with("ai.")) {
+            redact_value(&mut event);
+        }
         let key = val_int(event.get("job")).or_else(|| val_int(event.get("batch")));
         let chat = key.and_then(|k| self.st().owner.get(&k).copied());
         if let Some(chat) = chat {
@@ -584,6 +600,8 @@ impl Brain {
     /// `scope` is the UI's target choice ({"spec": "folder:web", "ids": [...]}), so reopening the chat
     /// selects the same servers again.
     fn begin(&self, mode: &str, text: &str, target: Option<&str>, scope: Option<&Value>) -> i64 {
+        // a direct command is the user's own terminal, not the AI chat
+        let text = &if mode == "direct" { text.to_string() } else { redact_secrets(text) };
         let chat = {
             let mut st = self.st();
             if st.chat.is_none() {
@@ -1012,7 +1030,9 @@ impl Brain {
                         m.insert(k.into(), v);
                     }
                 }
-                Value::Object(m)
+                let mut server = Value::Object(m);
+                redact_value(&mut server);
+                server
             })
             .collect();
         let note = std::mem::take(&mut self.st().note);
@@ -1033,11 +1053,17 @@ impl Brain {
                 let answer = plan.get("answer").cloned().unwrap_or(json!({}));
                 let say = val_str(plan.get("say"));
                 let summary = val_str(answer.get("summary"));
-                self.emit(json!({"type": "ai.answer", "job": job_id, "say": say,
-                                 "summary": if summary.is_empty() { say.clone() } else { summary },
-                                 "table": answer.get("table").cloned().unwrap_or(Value::Null)}));
+                let event = json!({"type": "ai.answer", "job": job_id, "say": say,
+                                       "summary": if summary.is_empty() { say.clone() } else { summary },
+                                       "table": answer.get("table").cloned().unwrap_or(Value::Null)});
+                self.emit(event);
                 self.emit(json!({"type": "ai.status", "job": job_id, "state": "done"}));
                 return Ok(());
+            }
+
+            if has_ip_placeholder(&compact(&Value::Array(steps.clone()))) {
+                message = format!("{PLACEHOLDER_REFUSED} Reply again with the next JSON.");
+                continue;
             }
 
             let (local, phases) = phases(&steps, &by_id);
@@ -1102,9 +1128,12 @@ impl Brain {
             let results = self
                 .execute(job_id, round_no, prompt, &local, &phases, &by_id, changes && rollout == "canary")
                 .await;
+            let mut grouped = Value::Array(group_results(&results));
+            // names and error messages can carry addresses too
+            redact_value(&mut grouped);
             message = format!(
                 "RESULTS of round {round_no} (exit null = not run or unreachable):\n{}\n\nReply with the next JSON (more steps, or action \"answer\").",
-                compact(&Value::Array(group_results(&results)))
+                compact(&grouped)
             );
         }
         Ok(())
@@ -1322,7 +1351,7 @@ fn history_note(events: &[Value]) -> String {
                 if said.is_empty() {
                     said = val_str(ev.get("say"));
                 }
-                lines.push(format!("YOU: {said}{rows}"));
+                lines.push(redact_secrets(&format!("YOU: {said}{rows}")));
             }
             _ => {}
         }
@@ -1506,6 +1535,21 @@ pub mod tests {
             self.asked.lock().unwrap().push(message.to_string());
             self.replies.lock().unwrap().pop_front().ok_or_else(|| AiError::Process("no more replies".into()))
         }
+    }
+
+    #[test]
+    fn chat_history_never_holds_an_address() {
+        let db = Database::open_memory().unwrap();
+        let chat = db.create_chat("block 198.18.9.9");
+        db.add_chat_event(chat, &json!({"type": "chat.user", "mode": "ai", "text": "block 198.18.9.9"}));
+        db.add_chat_event(chat, &json!({"type": "ai.result", "output": "from 198.18.9.9"}));
+        db.add_chat_event(chat, &json!({"type": "exec.result", "output": "from 198.18.9.9"}));
+        let saved = db.get_chat(chat).unwrap();
+        assert!(!saved["title"].as_str().unwrap().contains("198.18"));
+        assert!(!saved["events"][0].to_string().contains("198.18"));
+        assert!(!saved["events"][1].to_string().contains("198.18"));
+        // the user's own terminal is left as it is
+        assert!(saved["events"][2].to_string().contains("198.18.9.9"));
     }
 
     #[test]

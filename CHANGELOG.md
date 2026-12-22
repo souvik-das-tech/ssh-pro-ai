@@ -6,6 +6,12 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Security
+- **IP addresses are masked** before they reach the AI: command output such as `hostname -I` or
+  `ip -br a`, error messages, server details and MCP tool results show `[IP_1]`, `[IP_2]`, … The AI
+  chat on screen and its saved history show the same placeholders. Commands containing a placeholder
+  are refused. Limits are listed in [SECURITY.md](SECURITY.md#ip-address-masking).
+
 ### Added
 - **Bring your own AI**: besides AGY, the chat now runs on the Claude Code CLI, Codex CLI, Gemini
   CLI, any custom command (stdin to stdout, e.g. `ollama run`), and the Claude, OpenAI
